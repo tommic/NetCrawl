@@ -9,6 +9,21 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.14.0 – 2026-11-30
+
+- Reporting pro Gerät und Port deaktivieren: für Ports, die regelmäßig auf- und zugehen (z. B. SSH für Backups auf
+  Switches). Ihre Änderungen stehen weiter in den Ereignissen (Stufe „Info“, Hinweis „Reporting deaktiviert“),
+  werden aber nie an Discord gemeldet – unabhängig von der eingestellten Stufe. Andere Ports bleiben gemeldet.
+- Glocken-Symbol mit Tooltip zum Umschalten: an der neuesten Port-Meldung je Gerät in den Ereignissen und an jedem
+  offenen Port im Host-Panel. Glocke = wird gemeldet, durchgestrichen (grün) = Reporting aus; ältere, nicht gemeldete
+  Änderungen tragen ein kleines durchgestrichenes Symbol. Beim Deaktivieren schlägt ein Dialog alle Geräte des Netzes
+  vor, auf denen derselbe Port in den letzten 7 Tagen auf- oder zugegangen ist, und setzt sie in einem Schritt.
+- Host-Panel: Abschnitt „Ports ohne Reporting“ (auch gerade geschlossene Ports) und Feld für weitere Portnummern.
+- Gerätenamen überall: Meldungen (auch in Discord) nennen das Gerät als „IP (Eigener Name, Hostname)“.
+  Ereignisliste mit neuer Spalte „Gerät“, die Übersicht zeigt das Gerät unter jeder Meldung.
+- API: `POST /api/v1/admin/hosts/quiet-port`, `GET /api/v1/admin/hosts/port-changes`; `quiet_ports` je Host,
+  `quiet` je Ereignis (Migration 0012).
+
 ## 0.13.0 – 2026-11-27
 
 - Dienste gruppiert: Jeder Dienst gehört zu einer Kategorie (Web, Fernzugriff, Dateifreigabe, Datenbanken, Mail,

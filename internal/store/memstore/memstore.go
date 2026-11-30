@@ -404,6 +404,7 @@ func cloneNetwork(n store.Network) store.Network {
 
 func cloneHost(h store.Host) store.Host {
 	h.Ports = slices.Clone(h.Ports)
+	h.QuietPorts = slices.Clone(h.QuietPorts)
 	h.PortsScannedAt = cloneTime(h.PortsScannedAt)
 	return h
 }
@@ -529,7 +530,8 @@ func (s *Store) UpdateInventory(_ context.Context, networkID int64, fn store.Inv
 		}
 		c := cloneHost(*h)
 		c.NetworkID, c.IP = networkID, ip
-		c.CustomName = s.hosts[networkID][ip].CustomName // only SetHostCustomName changes it
+		c.CustomName = s.hosts[networkID][ip].CustomName               // only SetHostCustomName changes it
+		c.QuietPorts = slices.Clone(s.hosts[networkID][ip].QuietPorts) // only SetHostQuietPort changes it
 		sort.Slice(c.Ports, func(i, j int) bool { return c.Ports[i].Port < c.Ports[j].Port })
 		s.hosts[networkID][ip] = c
 	}
@@ -589,6 +591,26 @@ func (s *Store) SetHostCustomName(_ context.Context, networkID int64, ip, name s
 		return store.ErrNotFound
 	}
 	h.CustomName = name
+	s.hosts[networkID][ip] = h
+	return nil
+}
+
+func (s *Store) SetHostQuietPort(_ context.Context, networkID int64, ip string, port int, quiet bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[networkID][ip]
+	if !ok {
+		return store.ErrNotFound
+	}
+	ports := slices.DeleteFunc(slices.Clone(h.QuietPorts), func(p int) bool { return p == port })
+	if quiet {
+		ports = append(ports, port)
+		slices.Sort(ports)
+	}
+	if len(ports) == 0 {
+		ports = nil
+	}
+	h.QuietPorts = ports
 	s.hosts[networkID][ip] = h
 	return nil
 }
@@ -696,7 +718,7 @@ func (s *Store) PendingEvents(_ context.Context, since time.Time, severities []s
 	}
 	var out []store.Event
 	for _, e := range s.events {
-		if _, done := s.notified[e.ID]; done || e.Baseline || e.At.Before(since) || !slices.Contains(severities, e.Severity) {
+		if _, done := s.notified[e.ID]; done || e.Baseline || e.Quiet || e.At.Before(since) || !slices.Contains(severities, e.Severity) {
 			continue
 		}
 		out = append(out, e)

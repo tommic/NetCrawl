@@ -41,7 +41,7 @@ func (s *Store) PendingEvents(ctx context.Context, since time.Time, severities [
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, at, coalesce(network_id, 0), ip, type, severity, message, details::text, job_id, baseline
 		FROM events
-		WHERE notified_at IS NULL AND NOT baseline AND at >= $1 AND severity = ANY($2)
+		WHERE notified_at IS NULL AND NOT baseline AND NOT quiet AND at >= $1 AND severity = ANY($2)
 		ORDER BY at, id LIMIT $3`, since, severities, limit)
 	if err != nil {
 		return nil, err

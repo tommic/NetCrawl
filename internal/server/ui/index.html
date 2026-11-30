@@ -106,7 +106,7 @@
           </div>
         </div>
         <table>
-          <thead><tr><th>Zeit</th><th>Netz</th><th>Stufe</th><th>Meldung</th></tr></thead>
+          <thead><tr><th>Zeit</th><th>Netz</th><th>Stufe</th><th>Gerät</th><th>Meldung</th></tr></thead>
           <tbody id="events"></tbody>
         </table>
       </div>
@@ -382,5 +382,14 @@
     
   </section>
 </main>
+<dialog id="quiet-dialog" class="modal" aria-labelledby="quiet-title">
+  <h3 id="quiet-title">Reporting deaktivieren</h3>
+  <div id="quiet-body"></div>
+  <p id="quiet-msg" class="hint" hidden></p>
+  <div class="row">
+    <button type="button" id="quiet-save">Deaktivieren</button>
+    <button type="button" id="quiet-cancel" class="ghost">Abbrechen</button>
+  </div>
+</dialog>
 </body>
 </html>

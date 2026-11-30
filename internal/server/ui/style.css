@@ -276,3 +276,21 @@ tbody tr[tabindex]:focus-visible { outline: 2px solid var(--link); outline-offse
   .kpi-num { font-size: 22px; }
   .kpi-label { font-size: 12px; }
 }
+
+/* Ports marked as OK. */
+.quiet-list { display: grid; gap: 6px; margin: 8px 0; }
+.quiet-item { display: flex; align-items: center; gap: 8px; }
+.port-input { width: 8em; }
+dialog.modal { padding: 20px 24px; width: min(520px, calc(100vw - 32px)); border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); color: var(--fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+dialog.modal::backdrop { background: rgba(3, 7, 18, 0.55); }
+dialog.modal h3 { margin-top: 0; }
+.quiet-hosts { display: grid; gap: 10px; margin: 12px 0 16px; }
+td.device { font-size: 13px; color: var(--fg-soft); }
+.report-toggle { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-height: 0; padding: 0; margin: 0 0 0 4px; vertical-align: middle; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.report-toggle:hover { background: var(--hover); color: var(--fg); }
+.report-toggle.off { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
+.report-toggle.off:hover { opacity: 0.85; }
+.report-toggle .icon { width: 16px; height: 16px; }
+.report-mark { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--ok-fg); opacity: 0.7; }
+.report-mark .icon { width: 15px; height: 15px; }
+td.bell-cell { width: 1%; text-align: right; }

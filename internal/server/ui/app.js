@@ -208,6 +208,16 @@ function renderLastDiscovery() {
   box.append(el("span", undefined, "dot dot-ok"), document.createTextNode(" Letzte Erkennung: " + ago(Math.max(...times))));
 }
 
+// deviceLabel names the device of an event from the current inventory:
+// "IP – Alias (Hostname)", "IP – Hostname" or just the IP.
+function deviceLabel(e, hosts) {
+  if (!e.ip) return "";
+  const h = hosts.find((x) => x.network_id === e.network_id && x.ip === e.ip);
+  if (!h || (!h.custom_name && !h.hostname)) return e.ip;
+  if (h.custom_name && h.hostname) return `${e.ip} – ${h.custom_name} (${h.hostname})`;
+  return `${e.ip} – ${h.custom_name || h.hostname}`;
+}
+
 function sevPill(sev) {
   return el("span", severityLabel[sev] || sev, "sev sev-" + sev);
 }
@@ -241,7 +251,7 @@ async function renderOverview(crawlers) {
     cell(tr, "").appendChild(sevPill(e.severity));
     cell(tr, fmt(e.at), "muted nowrap");
     const td = cell(tr, "");
-    td.append(el("div", e.message, "strong"), el("div", networkName(e.network_id), "muted small"));
+    td.append(el("div", e.message, "strong"), el("div", [networkName(e.network_id), deviceLabel(e, hosts)].filter(Boolean).join(" · "), "muted small"));
     tbody.appendChild(tr);
   }
   if (!events.length) emptyRow(tbody, 3, networks.length ? "Noch keine Änderungen." : "Noch kein Netz angelegt – unter „Netze & Crawler“ ein Netz anlegen.");
@@ -291,21 +301,27 @@ async function scanAll(kind, btn) {
 async function renderEvents() {
   const nid = $("#ev-network").value;
   const baseline = $("#ev-baseline").checked ? "&baseline=1" : "";
-  const events = await api("GET", `/api/v1/admin/events?limit=200&network_id=${nid}${baseline}`);
+  const [events, hosts] = await Promise.all([
+    api("GET", `/api/v1/admin/events?limit=200&network_id=${nid}${baseline}`),
+    api("GET", `/api/v1/admin/hosts?network_id=${nid}`),
+  ]);
   const tbody = $("#events");
   tbody.replaceChildren();
+  const seen = new Set();
   for (const e of events) {
     const tr = document.createElement("tr");
     cell(tr, fmt(e.at));
     cell(tr, networkName(e.network_id));
     const td = cell(tr, "");
     td.appendChild(el("span", severityLabel[e.severity] || e.severity, "sev sev-" + e.severity));
+    cell(tr, deviceLabel(e, hosts), "device");
     const msg = cell(tr, e.message);
     if (e.baseline) msg.appendChild(el("span", " Initialbestand", "hint"));
+    quietControl(msg, e, hosts.find((x) => x.network_id === e.network_id && x.ip === e.ip), seen);
     tbody.appendChild(tr);
   }
   if (!events.length) {
-    emptyRow(tbody, 4, networks.length
+    emptyRow(tbody, 5, networks.length
       ? "Noch keine Änderungen. Der Initialbestand ist ausgeblendet (Haken oben rechts)."
       : "Noch kein Netz angelegt – unter „Netze“ ein Netz anlegen.");
   }
@@ -489,7 +505,7 @@ async function showHost(h) {
     const table = document.createElement("table");
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const t of ["Port", "Dienst", "Offen seit"]) hr.appendChild(el("th", t));
+    for (const t of ["Port", "Dienst", "Offen seit", ""]) hr.appendChild(el("th", t));
     thead.appendChild(hr);
     const tbody = document.createElement("tbody");
     const byCat = (p) => catRank(p.service ? p.service.category : "other");
@@ -500,11 +516,14 @@ async function showHost(h) {
       svc.appendChild(serviceLabel(p.service));
       if (p.service) svc.append(" ", el("span", p.service.category_label, "pill cat cat-" + p.service.category));
       cell(tr, fmt(p.first_seen));
+      cell(tr, "", "bell-cell").appendChild(reportToggle(h.network_id, h.ip, p.port, h.quiet_ports.includes(p.port), () => reloadHost(h)));
       tbody.appendChild(tr);
     }
     table.append(thead, tbody);
     right.appendChild(table);
   }
+
+  quietPortsSection(h, right);
 
   // Events of this host.
   right.appendChild(el("h3", "Ereignisse"));
@@ -517,16 +536,220 @@ async function showHost(h) {
   if (!events.length) { evBox.appendChild(el("p", "Keine Ereignisse.", "hint")); return; }
   const table = document.createElement("table");
   const tbody = document.createElement("tbody");
+  const seen = new Set();
   for (const e of events) {
     const tr = document.createElement("tr");
     cell(tr, fmt(e.at));
     cell(tr, "").appendChild(el("span", severityLabel[e.severity] || e.severity, "sev sev-" + e.severity));
     const m = cell(tr, e.message);
     if (e.baseline) m.appendChild(el("span", " Initialbestand", "hint"));
+    quietControl(m, e, h, seen);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   evBox.appendChild(table);
+}
+
+// --- Ports marked as OK ("quiet"): they may open and close without a
+// notification. Marked from an event, for several hosts at once.
+
+// eventPort returns the port of a port.opened/closed event, else 0.
+function eventPort(e) {
+  if (e.baseline || (e.type !== "port.opened" && e.type !== "port.closed")) return 0;
+  return (e.details && e.details.port) || 0;
+}
+
+// bellIcon is a bell, crossed out when off.
+function bellIcon(off) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const paths = ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.9 1.9 0 0 0 3.4 0"];
+  if (off) paths.push("M3 3l18 18");
+  for (const d of paths) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+// reportToggle is an icon button for the reporting of one port on one
+// host: a bell (reported; click opens the dialog to turn it off) or a
+// crossed-out bell (off; click turns it on again).
+function reportToggle(networkID, ip, port, quiet, onChange) {
+  const btn = el("button", undefined, "report-toggle" + (quiet ? " off" : ""));
+  btn.type = "button";
+  btn.title = quiet
+    ? `Reporting für Port ${port} ist aus: Auf/Zu wird protokolliert, aber nicht gemeldet.\nKlicken, um es wieder zu aktivieren.`
+    : `Änderungen an Port ${port} werden gemeldet.\nKlicken, um das Reporting zu deaktivieren (z. B. für Backup-Ports).`;
+  btn.setAttribute("aria-label", quiet ? `Reporting für Port ${port} aktivieren` : `Reporting für Port ${port} deaktivieren`);
+  btn.appendChild(bellIcon(quiet));
+  btn.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    if (!quiet) { openQuietDialog(networkID, ip, port); return; }
+    btn.disabled = true;
+    try {
+      await api("POST", "/api/v1/admin/hosts/quiet-port", { network_id: networkID, port, ips: [ip], quiet: false });
+      await onChange();
+    } catch (err) { btn.disabled = false; alert("Fehler: " + err.message); }
+  });
+  return btn;
+}
+
+// afterQuietChange refreshes what shows reporting state.
+async function afterQuietChange(networkID, ip) {
+  if (currentTab === "events") await renderEvents();
+  if ($("#host-dialog").open) await reloadHost({ network_id: networkID, ip });
+}
+
+// quietControl adds the reporting bell to the message cell of a port
+// event: a button on the newest event per device and port, a plain
+// marker on older events that were not reported. Host h is from the
+// current inventory. seen holds "network/ip/port" of rows that already
+// got a button (lists are newest first).
+function quietControl(td, e, h, seen) {
+  const port = eventPort(e);
+  if (!port) return;
+  if (e.quiet && td.firstChild && td.firstChild.nodeType === Node.TEXT_NODE) {
+    td.firstChild.textContent = td.firstChild.textContent.replace(/ – Reporting deaktiviert$/, "");
+  }
+  const key = e.network_id + "/" + e.ip + "/" + port;
+  const first = !seen.has(key);
+  seen.add(key);
+  if (first && h) {
+    td.append(" ", reportToggle(e.network_id, e.ip, port, h.quiet_ports.includes(port), () => afterQuietChange(e.network_id, e.ip)));
+  } else if (e.quiet) {
+    const mark = el("span", undefined, "report-mark");
+    mark.title = "Diese Änderung wurde nicht gemeldet (Reporting für den Port war aus).";
+    mark.appendChild(bellIcon(true));
+    td.append(" ", mark);
+  }
+}
+
+// quietPortsSection lists h's ports marked as OK in the host panel, with
+// a button to undo each and a field to mark another port.
+function quietPortsSection(h, box) {
+  box.appendChild(el("h3", "Ports ohne Reporting"));
+  box.appendChild(el("p", "Diese Ports dürfen auf- und zugehen (z. B. für Backups). Das steht weiter in den Ereignissen, wird aber nicht gemeldet. Andere Ports dieses Geräts werden wie gewohnt gemeldet.", "help"));
+  const msg = el("p", undefined, "hint");
+  msg.hidden = true;
+  if (h.quiet_ports.length) {
+    const row = el("div", undefined, "quiet-list");
+    for (const port of h.quiet_ports) {
+      const chip = el("span", undefined, "quiet-item");
+      chip.append(reportToggle(h.network_id, h.ip, port, true, () => reloadHost(h)), el("span", `Port ${port}`, "mono"));
+      row.appendChild(chip);
+    }
+    box.appendChild(row);
+  } else {
+    box.appendChild(el("p", "Keine – alle Port-Änderungen werden gemeldet.", "hint"));
+  }
+  const form = document.createElement("form");
+  form.className = "row";
+  const label = el("label", "Reporting für weiteren Port deaktivieren");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.max = "65535";
+  input.placeholder = "z. B. 22";
+  input.className = "port-input";
+  label.appendChild(input);
+  const add = el("button", "Weiter …", "ghost");
+  add.type = "submit";
+  form.append(label, add);
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const port = Number(input.value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { message(msg, "Bitte eine Portnummer von 1 bis 65535 eingeben.", true); return; }
+    openQuietDialog(h.network_id, h.ip, port);
+  });
+  box.append(form, msg);
+}
+
+// reloadHost refreshes the host list and, if open, the host panel.
+async function reloadHost(h) {
+  await renderHosts();
+  const hosts = await api("GET", `/api/v1/admin/hosts?network_id=${h.network_id}`);
+  const fresh = hosts.find((x) => x.ip === h.ip);
+  if (fresh && $("#host-dialog").open) await showHost(fresh);
+}
+
+// openQuietDialog asks on which hosts port should count as OK: the host
+// the user came from, plus every host of the network on which the same
+// port opened or closed in the last 7 days (pre-selected).
+async function openQuietDialog(networkID, ip, port) {
+  const dlg = $("#quiet-dialog");
+  const box = $("#quiet-body");
+  const msg = $("#quiet-msg");
+  msg.hidden = true;
+  $("#quiet-title").textContent = `Reporting für Port ${port} deaktivieren`;
+  box.replaceChildren(el("p", "Lade …", "hint"));
+  if (!dlg.open) dlg.showModal();
+
+  let changes, hosts;
+  try {
+    [changes, hosts] = await Promise.all([
+      api("GET", `/api/v1/admin/hosts/port-changes?network_id=${networkID}&port=${port}`),
+      api("GET", `/api/v1/admin/hosts?network_id=${networkID}`),
+    ]);
+  } catch (e) { box.replaceChildren(el("p", "Fehler: " + e.message, "error")); return; }
+  const host = hosts.find((x) => x.ip === ip);
+  if (!changes.some((c) => c.ip === ip) && host) {
+    changes.unshift({ ip, name: host.custom_name || host.hostname, changes: 0, quiet: host.quiet_ports.includes(port), open: host.ports.some((p) => p.port === port) });
+  }
+  // The host the user came from first.
+  changes.sort((a, b) => (b.ip === ip) - (a.ip === ip));
+
+  box.replaceChildren(el("p", `Auf den gewählten Geräten darf Port ${port} auf- und zugehen, ohne dass NetCrawl meldet. Es bleibt in den Ereignissen sichtbar (Stufe „Info“, mit Hinweis „Reporting deaktiviert“). Andere Ports und andere Geräte werden weiter gemeldet.`, "help"));
+  if (changes.length > 1) box.appendChild(el("p", `Port ${port} ist in den letzten 7 Tagen auch auf diesen Geräten auf- oder zugegangen:`, "help"));
+  const list = el("div", undefined, "quiet-hosts");
+  for (const c of changes) {
+    const lab = el("label", undefined, "inline");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = c.ip;
+    cb.checked = !c.quiet;
+    cb.disabled = c.quiet;
+    const text = el("span");
+    const title = el("strong");
+    title.appendChild(el("span", c.ip, "mono"));
+    const hh = hosts.find((x) => x.ip === c.ip);
+    const alias = hh ? hh.custom_name : "";
+    const found = hh ? hh.hostname : c.name;
+    if (alias || found) title.append(" – " + (alias || found));
+    if (alias && found) title.appendChild(el("span", ` (${found})`, "hint"));
+    const facts = [];
+    if (c.quiet) facts.push("Reporting bereits deaktiviert");
+    if (c.changes) facts.push(c.changes === 1 ? "1 Änderung" : `${c.changes} Änderungen`);
+    facts.push(c.open ? "gerade offen" : "gerade zu");
+    text.append(title, el("span", facts.join(" · "), "help"));
+    lab.append(cb, text);
+    list.appendChild(lab);
+  }
+  box.appendChild(list);
+
+  const save = $("#quiet-save");
+  save.onclick = async () => {
+    const ips = $$("#quiet-body input[type=checkbox]:checked:not(:disabled)").map((b) => b.value);
+    if (!ips.length) { message(msg, "Kein Gerät ausgewählt.", true); return; }
+    save.disabled = true;
+    try {
+      await api("POST", "/api/v1/admin/hosts/quiet-port", { network_id: networkID, port, ips, quiet: true });
+      dlg.close();
+      if (currentTab === "events") await renderEvents();
+      if (host) await reloadHost(host);
+    } catch (e) { message(msg, "Fehler: " + e.message, true); }
+    finally { save.disabled = false; }
+  };
+}
+
+function setupQuietDialog() {
+  const dlg = $("#quiet-dialog");
+  $("#quiet-cancel").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
 }
 
 // every formats an interval in minutes: "30 Min.", "2 Std.", "90 Min.".
@@ -1239,6 +1462,7 @@ async function renderAudit() {
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of $$(".tab")) b.addEventListener("click", () => selectTab(b.dataset.tab));
   setupHostDialog();
+  setupQuietDialog();
   setupNetworkDialog();
   $("#export-token-form").addEventListener("submit", createExportToken);
   $("#theme-switch").addEventListener("click", () => {

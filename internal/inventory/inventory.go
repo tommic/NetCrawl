@@ -31,6 +31,10 @@ const (
 	TypeServiceChanged  = "service.changed"
 )
 
+// QuietNote is appended to the message of an event about a port marked
+// as OK (store.Host.QuietPorts). Such events are logged but not notified.
+const QuietNote = " – Reporting deaktiviert"
+
 // seen collects what a result reports per address.
 type seen struct {
 	hostname string
@@ -65,11 +69,18 @@ func details(v any) json.RawMessage {
 	return b
 }
 
-func label(ip, hostname string) string {
-	if hostname == "" {
-		return ip
+// label names a host in event messages: "IP (Alias, Hostname)", with the
+// custom name set in the web UI and the discovered hostname, if any.
+func label(ip, hostname, alias string) string {
+	switch {
+	case alias != "" && hostname != "" && alias != hostname:
+		return ip + " (" + alias + ", " + hostname + ")"
+	case alias != "":
+		return ip + " (" + alias + ")"
+	case hostname != "":
+		return ip + " (" + hostname + ")"
 	}
-	return ip + " (" + hostname + ")"
+	return ip
 }
 
 func joinPorts(ports []int) string {
@@ -179,7 +190,7 @@ func (u *updater) markSeen(ip, hostname string) {
 		u.hosts[ip] = &store.Host{NetworkID: u.n.ID, IP: ip, Hostname: hostname, FirstSeen: u.now, LastSeen: u.now}
 		u.event(store.Event{
 			IP: ip, Type: TypeHostNew, Severity: store.SeverityInfo, Baseline: u.baseline,
-			Message: "Neuer Host " + label(ip, hostname),
+			Message: "Neuer Host " + label(ip, hostname, ""),
 			Details: details(map[string]string{"hostname": hostname}),
 		})
 		return
@@ -187,7 +198,7 @@ func (u *updater) markSeen(ip, hostname string) {
 	if h.OfflineLevel != "" {
 		u.event(store.Event{
 			IP: ip, Type: TypeHostBack, Severity: store.SeverityInfo,
-			Message: fmt.Sprintf("Host %s wieder erreichbar (zuletzt gesehen %s)", label(ip, h.Hostname), h.LastSeen.UTC().Format(time.RFC3339)),
+			Message: fmt.Sprintf("Host %s wieder erreichbar (zuletzt gesehen %s)", label(ip, h.Hostname, h.CustomName), h.LastSeen.UTC().Format(time.RFC3339)),
 			Details: details(map[string]any{"last_seen": h.LastSeen, "offline_level": h.OfflineLevel}),
 		})
 		h.OfflineLevel = ""
@@ -241,7 +252,7 @@ func (u *updater) comparePorts(ip string, open []int) {
 	h.Ports = kept
 
 	if first {
-		msg := "Port-Baseline für " + label(ip, h.Hostname) + ": "
+		msg := "Port-Baseline für " + label(ip, h.Hostname, h.CustomName) + ": "
 		if len(opened) == 0 {
 			msg += "keine offenen Ports"
 		} else {
@@ -254,17 +265,25 @@ func (u *updater) comparePorts(ip string, open []int) {
 		return
 	}
 	for _, p := range opened {
+		sev, quiet, note := store.SeverityWarning, h.IsQuiet(p), ""
+		if quiet {
+			sev, note = store.SeverityInfo, QuietNote
+		}
 		u.event(store.Event{
-			IP: ip, Type: TypePortOpened, Severity: store.SeverityWarning,
-			Message: fmt.Sprintf("Port %d neu offen auf %s", p, label(ip, h.Hostname)),
+			IP: ip, Type: TypePortOpened, Severity: sev, Quiet: quiet,
+			Message: fmt.Sprintf("Port %d neu offen auf %s%s", p, label(ip, h.Hostname, h.CustomName), note),
 			Details: details(map[string]int{"port": p}),
 		})
 		u.openedEvents[ip+"/"+strconv.Itoa(p)] = len(u.events) - 1
 	}
 	for _, p := range closed {
+		quiet, note := h.IsQuiet(p), ""
+		if quiet {
+			note = QuietNote
+		}
 		u.event(store.Event{
-			IP: ip, Type: TypePortClosed, Severity: store.SeverityInfo,
-			Message: fmt.Sprintf("Port %d auf %s nicht mehr offen", p, label(ip, h.Hostname)),
+			IP: ip, Type: TypePortClosed, Severity: store.SeverityInfo, Quiet: quiet,
+			Message: fmt.Sprintf("Port %d auf %s nicht mehr offen%s", p, label(ip, h.Hostname, h.CustomName), note),
 			Details: details(map[string]int{"port": p}),
 		})
 	}
@@ -311,7 +330,7 @@ func (u *updater) sweep() {
 		u.touch(ip)
 		u.event(store.Event{
 			IP: ip, Type: TypeHostOffline, Severity: level,
-			Message: fmt.Sprintf("Host %s seit %s nicht mehr gesehen", label(ip, h.Hostname), humanDuration(missing)),
+			Message: fmt.Sprintf("Host %s seit %s nicht mehr gesehen", label(ip, h.Hostname, h.CustomName), humanDuration(missing)),
 			Details: details(map[string]any{"last_seen": h.LastSeen, "missing_seconds": int(missing.Seconds()), "important": h.Important}),
 		})
 	}
@@ -364,7 +383,12 @@ func (u *updater) updateServices(ip string, found map[int]store.Service) {
 		s.SeenAt = &t
 		p.Service = s
 		if ev, ok := u.openedEvents[ip+"/"+strconv.Itoa(p.Port)]; ok {
-			u.events[ev].Message += " (" + s.Label() + ")"
+			msg, quiet := strings.CutSuffix(u.events[ev].Message, QuietNote)
+			msg += " (" + s.Label() + ")"
+			if quiet {
+				msg += QuietNote
+			}
+			u.events[ev].Message = msg
 			u.events[ev].Details = details(map[string]any{"port": p.Port, "service": s.Name, "product": s.Product, "version": s.Version})
 		}
 		// Only compare like with like: nmap and the built-in checks word
@@ -378,7 +402,7 @@ func (u *updater) updateServices(ip string, found map[int]store.Service) {
 		}
 		u.event(store.Event{
 			IP: ip, Type: TypeServiceChanged, Severity: sev,
-			Message: fmt.Sprintf("Dienst auf %s Port %d geändert: %s → %s", label(ip, h.Hostname), p.Port, old.Label(), s.Label()),
+			Message: fmt.Sprintf("Dienst auf %s Port %d geändert: %s → %s", label(ip, h.Hostname, h.CustomName), p.Port, old.Label(), s.Label()),
 			Details: details(map[string]any{"port": p.Port, "old": old.Label(), "new": s.Label(), "service": s.Name}),
 		})
 	}

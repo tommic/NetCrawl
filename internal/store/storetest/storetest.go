@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -504,6 +505,28 @@ func testInventory(t *testing.T, s store.Store) {
 		t.Error("custom name not removed")
 	}
 
+	// Quiet ports: sorted, no duplicates, kept across inventory updates.
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 8080, true))
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 22, true))
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 22, true))
+	wantErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.99", 22, true), store.ErrNotFound)
+	mustNoErr(t, s.UpdateInventory(ctx, n.ID, func(net *store.Network, hosts map[string]*store.Host) ([]string, []store.Event, error) {
+		if !hosts["127.0.0.10"].IsQuiet(22) {
+			t.Error("update does not see the quiet ports")
+		}
+		hosts["127.0.0.10"].QuietPorts = nil // updates must not clear them
+		return []string{"127.0.0.10"}, nil, nil
+	}))
+	if hosts, _ := s.Hosts(ctx, n.ID); fmt.Sprint(hosts[1].QuietPorts) != "[22 8080]" || hosts[0].QuietPorts != nil {
+		t.Errorf("quiet ports = %v / %v", hosts[1].QuietPorts, hosts[0].QuietPorts)
+	}
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 22, false))
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 8080, false))
+	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 443, false))
+	if hosts, _ := s.Hosts(ctx, n.ID); len(hosts[1].QuietPorts) != 0 {
+		t.Errorf("quiet ports after removal = %v", hosts[1].QuietPorts)
+	}
+
 	mustNoErr(t, s.UpdateInventory(ctx, m.ID, func(net *store.Network, hosts map[string]*store.Host) ([]string, []store.Event, error) {
 		hosts["127.0.0.1"] = &store.Host{FirstSeen: t0, LastSeen: t0}
 		return []string{"127.0.0.1"}, []store.Event{{At: t0.Add(time.Hour), IP: "127.0.0.1", Type: "host.new", Severity: store.SeverityInfo, Message: "neu"}}, nil
@@ -626,8 +649,12 @@ func testNotifications(t *testing.T, s store.Store) {
 			{At: t0.Add(2 * time.Second), IP: "127.0.0.2", Type: "host.offline", Severity: store.SeverityCritical, Message: "c"},
 			{At: t0.Add(time.Second), IP: "127.0.0.1", Type: "port.opened", Severity: store.SeverityWarning, Message: "w"},
 			{At: t0.Add(3 * time.Second), IP: "127.0.0.3", Type: "host.new", Severity: store.SeverityInfo, Message: "i"},
+			{At: t0.Add(4 * time.Second), IP: "127.0.0.3", Type: "port.opened", Severity: store.SeverityInfo, Message: "q", Quiet: true},
 		}, nil
 	}))
+	if ev, _ := s.ListEvents(ctx, store.EventFilter{IP: "127.0.0.3"}); len(ev) != 2 || !ev[0].Quiet || ev[1].Quiet {
+		t.Fatalf("quiet flag in event log = %+v", ev)
+	}
 	pending, err := s.PendingEvents(ctx, t0, []string{"warning", "critical"}, 10)
 	mustNoErr(t, err)
 	if len(pending) != 2 || pending[0].Message != "w" || pending[1].Message != "c" || pending[0].NetworkID != n.ID {

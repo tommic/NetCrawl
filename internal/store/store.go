@@ -180,6 +180,20 @@ type Host struct {
 	PortsScannedAt *time.Time
 	// Ports are the currently open ports, sorted by port.
 	Ports []HostPort
+	// QuietPorts are ports an administrator marked as OK: they may open
+	// and close without a notification (sorted). Scan results never
+	// change them.
+	QuietPorts []int
+}
+
+// IsQuiet reports whether port is one of the host's quiet ports.
+func (h Host) IsQuiet(port int) bool {
+	for _, p := range h.QuietPorts {
+		if p == port {
+			return true
+		}
+	}
+	return false
 }
 
 // HostPort is a currently open port of a host.
@@ -234,6 +248,9 @@ type Event struct {
 	JobID     string
 	// Baseline marks events of the initial inventory run.
 	Baseline bool
+	// Quiet events concern a port marked as OK: they are kept in the
+	// event log but never notified.
+	Quiet bool
 }
 
 // NotificationSettings configure change notifications (one set per
@@ -360,6 +377,9 @@ type Store interface {
 	SetHostImportant(ctx context.Context, networkID int64, ip string, important bool) error
 	// SetHostCustomName sets (or with "" removes) a host's custom name.
 	SetHostCustomName(ctx context.Context, networkID int64, ip, name string) error
+	// SetHostQuietPort adds port to (quiet) or removes it from the host's
+	// quiet ports.
+	SetHostQuietPort(ctx context.Context, networkID int64, ip string, port int, quiet bool) error
 	ListEvents(ctx context.Context, f EventFilter) ([]Event, error)
 
 	// NotificationSettings returns the settings (zero value if none).
@@ -371,6 +391,7 @@ type Store interface {
 	RecordNotification(ctx context.Context, sentAt *time.Time, lastError string) error
 	// PendingEvents returns events not yet notified, without baseline
 	// events, at or after since, with one of the severities, oldest first.
+	// Quiet events are never returned.
 	PendingEvents(ctx context.Context, since time.Time, severities []string, limit int) ([]Event, error)
 	MarkEventsNotified(ctx context.Context, ids []int64, at time.Time) error
 
