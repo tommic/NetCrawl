@@ -505,6 +505,16 @@ func testInventory(t *testing.T, s store.Store) {
 		t.Error("custom name not removed")
 	}
 
+	// Absences are stored with the host.
+	gone := []store.Absence{{From: t0, To: t0.Add(2 * time.Hour)}, {From: t0.Add(5 * time.Hour), To: t0.Add(6 * time.Hour)}}
+	mustNoErr(t, s.UpdateInventory(ctx, n.ID, func(net *store.Network, hosts map[string]*store.Host) ([]string, []store.Event, error) {
+		hosts["127.0.0.10"].Absences = gone
+		return []string{"127.0.0.10"}, nil, nil
+	}))
+	if hosts, _ := s.Hosts(ctx, n.ID); len(hosts[1].Absences) != 2 || !hosts[1].Absences[1].To.Equal(gone[1].To) || hosts[0].Absences != nil {
+		t.Errorf("absences = %+v / %+v", hosts[1].Absences, hosts[0].Absences)
+	}
+
 	// Quiet ports: sorted, no duplicates, kept across inventory updates.
 	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 8080, true))
 	mustNoErr(t, s.SetHostQuietPort(ctx, n.ID, "127.0.0.10", 22, true))

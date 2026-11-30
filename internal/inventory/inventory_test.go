@@ -334,3 +334,36 @@ func TestLabel(t *testing.T) {
 		}
 	}
 }
+
+// A host that missed a discovery run gets an absence from when it was
+// last seen until it is seen again; old absences are dropped.
+func TestAbsences(t *testing.T) {
+	f := newFixture(t)
+	f.apply(protocol.JobKindDiscovery, t0, map[string]string{"10.0.0.5": "a:", "10.0.0.6": "b:"})
+	f.apply(protocol.JobKindDiscovery, t0.Add(30*time.Minute), map[string]string{"10.0.0.5": "a:", "10.0.0.6": "b:"})
+	f.apply(protocol.JobKindDiscovery, t0.Add(60*time.Minute), map[string]string{"10.0.0.5": "a:"})
+	f.apply(protocol.JobKindDiscovery, t0.Add(90*time.Minute), map[string]string{"10.0.0.5": "a:"})
+	if h := f.host("10.0.0.6"); len(h.Absences) != 0 {
+		t.Errorf("current absence must not be listed: %+v", h.Absences)
+	}
+	f.apply(protocol.JobKindDiscovery, t0.Add(120*time.Minute), map[string]string{"10.0.0.5": "a:", "10.0.0.6": "b:"})
+	h := f.host("10.0.0.6")
+	if len(h.Absences) != 1 || !h.Absences[0].From.Equal(t0.Add(30*time.Minute)) || !h.Absences[0].To.Equal(t0.Add(120*time.Minute)) {
+		t.Errorf("absences = %+v", h.Absences)
+	}
+	if h := f.host("10.0.0.5"); len(h.Absences) != 0 {
+		t.Errorf("present host has absences: %+v", h.Absences)
+	}
+	// A port scan between discovery runs is no absence either.
+	f.apply(protocol.JobKindPorts, t0.Add(130*time.Minute), map[string]string{"10.0.0.6": "b:22"})
+	if h := f.host("10.0.0.6"); len(h.Absences) != 1 {
+		t.Errorf("after port scan = %+v", h.Absences)
+	}
+	// After the retention the absence is dropped at the next sighting.
+	// No discovery ran in between (crawler outage): no new absence.
+	later := t0.Add(120*time.Minute + store.AbsenceRetention + time.Hour)
+	f.apply(protocol.JobKindDiscovery, later, map[string]string{"10.0.0.5": "a:", "10.0.0.6": "b:"})
+	if h := f.host("10.0.0.6"); len(h.Absences) != 0 {
+		t.Errorf("after retention = %+v", h.Absences)
+	}
+}

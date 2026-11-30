@@ -9,6 +9,19 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.15.0 – 2026-11-30
+
+- Eigene Geräteseite statt Seitenpanel: Klick auf ein Gerät im Inventar öffnet `#/geraet/<Netz>/<IP>` (Zurück im
+  Browser und Links funktionieren). Oben Kennzahlen für den gewählten Zeitraum: gesehen in %, Ausfälle mit dem
+  längsten, offene Ports, Port-Änderungen (davon nicht gemeldet).
+- Verlauf als Zeitleiste (24 Std., 7 Tage, 30 Tage): eine Zeile für das Gerät (gesehen / nicht gesehen) und eine je
+  Port (offen); Maus über einen Balken zeigt die Zeiten.
+- Ports mit Anteil „offen“ im Zeitraum, auch gerade geschlossene; Glocke zum Umschalten des Reportings, Stammdaten,
+  Ereignisse des Geräts (ohne den eigenen Namen in jeder Zeile, „Mehr anzeigen“).
+- Abwesenheiten werden jetzt gespeichert: verpasst ein Gerät einen Erkennungslauf, wird die Lücke festgehalten –
+  auch kurze unter der Offline-Schwelle (90 Tage, Migration 0013). Ältere Lücken kommen aus den Offline-Ereignissen.
+- Ereignisliste: das Gerät ist ein Link auf seine Seite. API: `absences` je Host.
+
 ## 0.14.0 – 2026-11-30
 
 - Reporting pro Gerät und Port deaktivieren: für Ports, die regelmäßig auf- und zugehen (z. B. SSH für Backups auf

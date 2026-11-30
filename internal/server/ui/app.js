@@ -19,11 +19,12 @@ let currentTab = "overview";
 const pages = {
   overview: ["Übersicht", "Auf einen Blick: Was hat sich in Ihrem Netz verändert?"],
   events: ["Ereignisse", "Änderungen im Netz, neueste zuerst."],
-  hosts: ["Inventar", "Alle gefundenen Hosts. Zeile anklicken für Details und einen eigenen Namen."],
+  hosts: ["Inventar", "Alle gefundenen Hosts. Zeile anklicken für Verlauf, Ports und Ereignisse des Geräts."],
   services: ["Dienste", "Welche Software in welcher Version auf welchen Geräten läuft."],
   networks: ["Netze & Crawler", "Welche Netze wie oft geprüft werden und welche Crawler das übernehmen."],
   settings: ["Benachrichtigungen", "Änderungen per Discord melden."],
   admin: ["Administration", "Export für KI-Agenten, einzelne Jobs, Job-Verlauf und Audit-Log."],
+  device: ["Gerät", ""],
 };
 let installer = false;
 
@@ -121,15 +122,23 @@ async function showApp(username) {
   document.body.classList.add("signed-in");
   $("#who").textContent = username;
   loadNetworkOptions().catch(() => { /* retried when the dialog opens */ });
-  await refresh();
+  if (!routeFromHash()) await refresh();
 }
+
+window.addEventListener("hashchange", () => {
+  if ($("#app-view").hidden) return;
+  if (!routeFromHash() && currentTab === "device") selectTab("hosts");
+});
 
 function selectTab(tab) {
   if (tab === "settings" && currentTab !== "settings") renderNotify(true);
   currentTab = tab;
+  // Leaving the device page: drop its address.
+  if (tab !== "device" && location.hash.startsWith("#/geraet/")) history.pushState(null, "", location.pathname + location.search);
+  const nav = tab === "device" ? "hosts" : tab; // the device page belongs to the inventory
   for (const b of $$(".tab")) {
-    b.classList.toggle("active", b.dataset.tab === tab);
-    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    b.classList.toggle("active", b.dataset.tab === nav);
+    if (b.dataset.tab === nav) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   for (const p of $$(".panel")) p.hidden = p.dataset.panel !== tab;
   $("#page-title").textContent = pages[tab][0];
@@ -155,6 +164,7 @@ async function refresh() {
       case "networks": renderCrawlers(crawlers); await renderNetworks(); return renderPublicURL();
       case "admin": await renderExportTokens(); await renderJobs(); return renderAudit();
       case "settings": return renderNotify(false);
+      case "device": return renderDevice();
     }
   } catch (e) {
     if (e.status === 401) showLogin();
@@ -314,7 +324,7 @@ async function renderEvents() {
     cell(tr, networkName(e.network_id));
     const td = cell(tr, "");
     td.appendChild(el("span", severityLabel[e.severity] || e.severity, "sev sev-" + e.severity));
-    cell(tr, deviceLabel(e, hosts), "device");
+    cell(tr, "", "device").appendChild(deviceLink(e, hosts));
     const msg = cell(tr, e.message);
     if (e.baseline) msg.appendChild(el("span", " Initialbestand", "hint"));
     quietControl(msg, e, hosts.find((x) => x.network_id === e.network_id && x.ip === e.ip), seen);
@@ -363,7 +373,6 @@ function importantBox(h, onError) {
   return box;
 }
 
-let selectedHost = null; // { network_id, ip }
 
 async function renderHosts() {
   const nid = $("#host-network").value;
@@ -385,169 +394,243 @@ async function renderHosts() {
     const box = importantBox(h);
     box.addEventListener("click", (ev) => ev.stopPropagation());
     td.appendChild(box);
-    const open = () => {
-      selectedHost = { network_id: h.network_id, ip: h.ip };
-      for (const r of tbody.children) r.classList.remove("selected");
-      tr.classList.add("selected");
-      showHost(h);
-    };
+    const open = () => openDevice(h.network_id, h.ip);
     tr.tabIndex = 0; // keyboard: Tab to a row, Enter opens it
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", (ev) => {
       if (ev.target === tr && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); open(); }
     });
-    if (selectedHost && selectedHost.network_id === h.network_id && selectedHost.ip === h.ip) tr.classList.add("selected");
     tbody.appendChild(tr);
   }
   if (!hosts.length) emptyRow(tbody, 8, "Noch keine Hosts – die erste Host-Erkennung läuft nach dem Anlegen eines Netzes.");
-  const sel = selectedHost && hosts.find((h) => h.network_id === selectedHost.network_id && h.ip === selectedHost.ip);
-  if (sel) {
-    // Do not throw away a name the user is typing (auto refresh).
-    const input = $("#host-name");
-    if (!input || (document.activeElement !== input && input.value === input.dataset.saved)) showHost(sel);
-  } else if ($("#host-dialog").open) $("#host-dialog").close();
 }
 
-// The host detail opens as a panel over the list (modal <dialog>), so it
-// appears where the user is, however long the list is.
-function setupHostDialog() {
-  const dlg = $("#host-dialog");
-  dlg.addEventListener("close", () => {
-    const sel = selectedHost && $$("#hosts tr.selected")[0];
-    selectedHost = null;
-    for (const r of $("#hosts").children) r.classList.remove("selected");
-    if (sel) sel.focus();
-  });
-  // A click on the dimmed area next to the panel closes it.
-  dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+// ---- Device page: one host with its history, ports and events. Its
+// address is #/geraet/<network id>/<ip>, so the browser's back button and
+// links work.
+
+let device = null; // { network_id, ip } shown on the device page
+
+function deviceHash(networkID, ip) { return `#/geraet/${networkID}/${encodeURIComponent(ip)}`; }
+
+function openDevice(networkID, ip) { location.hash = deviceHash(networkID, ip); }
+
+// routeFromHash shows the device page if the address names a device.
+function routeFromHash() {
+  const m = location.hash.match(/^#\/geraet\/(\d+)\/(.+)$/);
+  if (!m) return false;
+  device = { network_id: Number(m[1]), ip: decodeURIComponent(m[2]) };
+  selectTab("device");
+  return true;
 }
 
-async function showHost(h) {
-  const dlg = $("#host-dialog");
-  const box = $("#host-detail");
-  box.replaceChildren();
-  if (!dlg.open) dlg.showModal();
+// deviceLink is a link to the device page with the device label as text.
+function deviceLink(e, hosts) {
+  const text = deviceLabel(e, hosts);
+  if (!text) return document.createTextNode("");
+  const a = el("a", text, "device-link");
+  a.href = deviceHash(e.network_id, e.ip);
+  return a;
+}
 
-  const head = el("div", undefined, "title-row detail-head");
-  const title = el("h3", (h.custom_name || h.hostname || h.ip) + (h.custom_name || h.hostname ? " – " + h.ip : ""));
-  title.id = "host-title";
-  const close = el("button", "Schließen", "ghost small");
-  close.type = "button";
-  close.addEventListener("click", () => dlg.close());
-  head.append(title, close);
-  box.appendChild(head);
+function stat(label, value, sub, cls) {
+  const box = el("div", undefined, "stat" + (cls ? " " + cls : ""));
+  box.append(el("span", label, "stat-label"), el("span", value, "stat-value"), el("span", sub, "stat-sub"));
+  return box;
+}
 
-  const facts = el("dl", undefined, "facts");
-  const fact = (k, v, cls) => { facts.append(el("dt", k), el("dd", v, cls)); };
+async function renderDevice() {
+  const view = $("#device-view");
+  // Do not throw away a name the user is typing (auto refresh).
+  const input = $("#host-name");
+  if (input && view.contains(input) && (document.activeElement === input || input.value !== input.dataset.saved)) return;
+  if (!device) { selectTab("hosts"); return; }
+  const [hosts, events] = await Promise.all([
+    api("GET", `/api/v1/admin/hosts?network_id=${device.network_id}`),
+    api("GET", `/api/v1/admin/events?limit=1000&baseline=1&network_id=${device.network_id}&ip=${encodeURIComponent(device.ip)}`),
+  ]);
+  const h = hosts.find((x) => x.ip === device.ip);
+  const back = el("a", "‹ Inventar", "back-link");
+  back.href = "#";
+  back.addEventListener("click", (ev) => { ev.preventDefault(); location.hash = ""; });
+  if (!h) {
+    view.replaceChildren(back, el("p", `Gerät ${device.ip} gibt es in diesem Netz nicht (mehr).`, "hint"));
+    return;
+  }
+  const name = h.custom_name || h.hostname || h.ip;
+  $("#page-title").textContent = name;
+  $("#page-sub").textContent = [h.ip, h.custom_name && h.hostname ? h.hostname : "", networkName(h.network_id)].filter(Boolean).join(" · ");
+  const st = deviceStats(h, events, timelineHours);
+  const rangeLabel = timelineRanges.find(([, hrs]) => hrs === timelineHours)[0];
+  const parts = [];
+
+  // Head: back link, status, important flag, custom name.
+  const head = el("div", undefined, "device-head");
   const [status, cls] = hostStatus(h);
-  fact("Netz", networkName(h.network_id));
-  fact("IP-Adresse", h.ip, "mono");
-  fact("Gefundener Hostname", h.hostname || "keiner (kein Reverse-DNS-Eintrag)");
-  fact("Eigener Name", h.custom_name || "–");
-  fact("Status", status, cls);
-  fact("Zuerst gesehen", fmt(h.first_seen));
-  fact("Zuletzt gesehen", fmt(h.last_seen));
-  fact("Letzter Portscan", h.ports_scanned_at ? fmt(h.ports_scanned_at) : "noch keiner");
-  const left = el("div", undefined, "detail-col");
-  const right = el("div", undefined, "detail-col");
-  const cols = el("div", undefined, "detail-cols");
-  cols.append(left, right);
-  box.appendChild(cols);
-  left.appendChild(facts);
-
-  // Custom name.
+  const left = el("div", undefined, "device-head-left");
+  left.append(back, el("span", status, "pill " + cls));
+  if (h.important) left.appendChild(el("span", "wichtig", "pill status-pending"));
+  const right = el("div", undefined, "device-head-right");
+  const msg = el("p", undefined, "hint");
+  msg.hidden = true;
+  const imp = el("label", undefined, "inline");
+  const impBox = importantBox(h, (e) => message(msg, "Fehler: " + e.message, true));
+  const net = networks.find((n) => n.id === h.network_id);
+  imp.title = `Fehlt das Gerät länger als ${net ? every(net.offline_critical_minutes) : "die Schwelle des Netzes"}, meldet NetCrawl das als „Kritisch“. Sinnvoll für Router, NAS, Server oder Kameras.`;
+  imp.append(impBox, el("span", "Wichtiges Gerät"));
   const form = document.createElement("form");
-  form.className = "row";
-  const label = el("label", "Eigener Name");
-  const input = document.createElement("input");
-  input.id = "host-name";
-  input.maxLength = 64;
-  input.value = h.custom_name;
-  input.dataset.saved = h.custom_name;
-  input.placeholder = h.hostname || "z. B. Drucker Büro";
-  label.appendChild(input);
-  const save = el("button", "Speichern");
+  form.className = "row name-form";
+  const nameInput = document.createElement("input");
+  nameInput.id = "host-name";
+  nameInput.maxLength = 64;
+  nameInput.value = h.custom_name;
+  nameInput.dataset.saved = h.custom_name;
+  nameInput.placeholder = h.hostname || "Eigener Name, z. B. Drucker Büro";
+  nameInput.setAttribute("aria-label", "Eigener Name");
+  nameInput.title = "Eigener Name – wird statt des gefundenen Hostnamens angezeigt";
+  const save = el("button", "Name speichern", "ghost");
   save.type = "submit";
-  form.append(label, save);
+  form.append(nameInput, save);
   if (h.custom_name) {
     const reset = el("button", "Gefundenen Namen verwenden", "ghost");
     reset.type = "button";
     reset.addEventListener("click", () => setName(""));
     form.appendChild(reset);
   }
-  const msg = el("p", undefined, "hint");
-  msg.hidden = true;
-  async function setName(name) {
+  async function setName(value) {
     try {
-      await api("POST", "/api/v1/admin/hosts/name", { network_id: h.network_id, ip: h.ip, name });
-      await renderHosts();
+      await api("POST", "/api/v1/admin/hosts/name", { network_id: h.network_id, ip: h.ip, name: value });
+      nameInput.dataset.saved = nameInput.value = value.trim();
+      await renderDevice();
     } catch (e) { message(msg, "Fehler: " + e.message, true); }
   }
-  form.addEventListener("submit", (ev) => { ev.preventDefault(); setName(input.value); });
-  left.append(form, msg);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); setName(nameInput.value); });
+  right.append(imp, form);
+  head.append(left, right);
+  parts.push(head, msg);
 
-  // Important flag: decides how loud a missing device is reported.
-  const net = networks.find((n) => n.id === h.network_id);
-  const critAfter = net ? every(net.offline_critical_minutes) : "der Schwelle des Netzes";
-  const imp = el("label", undefined, "inline");
-  const impBox = importantBox(h, (e) => message(msg, "Fehler: " + e.message, true));
-  const impText = el("span");
-  impText.append(el("strong", "Wichtiges Gerät"),
-    el("span", `Fehlt das Gerät länger als ${critAfter}, meldet NetCrawl das als „Kritisch“ (einstellbar beim Netz). Sinnvoll für Router, NAS, Server oder Kameras.`, "help"));
-  imp.append(impBox, impText);
-  left.appendChild(imp);
+  // Key figures for the chosen range.
+  const kpis = el("div", undefined, "stats");
+  const known = st.now - Math.max(st.start, st.first);
+  const avail = known > 0 ? st.seenMs / known : 1;
+  const pct = (avail * 100).toFixed(avail >= 0.9995 ? 0 : 1).replace(".", ",") + " %";
+  kpis.appendChild(stat(`Gesehen (${rangeLabel})`, pct,
+    h.online ? "zuletzt gesehen " + ago(h.last_seen) : "fehlt seit " + fmt(h.last_seen), avail < 0.9 ? "bad" : avail < 0.999 ? "warn" : "ok"));
+  const longest = st.gapsInRange.reduce((m, [f, t]) => Math.max(m, t - f), 0);
+  kpis.appendChild(stat(`Ausfälle (${rangeLabel})`, String(st.gapsInRange.length),
+    st.gapsInRange.length ? `längster: ${span(longest)}` : "keine", st.gapsInRange.length ? "warn" : "ok"));
+  const quietOpen = h.ports.filter((p) => h.quiet_ports.includes(p.port)).length;
+  kpis.appendChild(stat("Offene Ports", h.ports_scanned_at ? String(h.ports.length) : "–",
+    !h.ports_scanned_at ? "noch kein Portscan" : quietOpen ? `${quietOpen} davon ohne Reporting` : "letzter Scan " + ago(h.ports_scanned_at)));
+  const changes = events.filter((e) => (e.type === "port.opened" || e.type === "port.closed") && !e.baseline && ms(e.at) >= st.start);
+  const silent = changes.filter((e) => e.quiet).length;
+  kpis.appendChild(stat(`Port-Änderungen (${rangeLabel})`, String(changes.length), silent ? `${silent} davon nicht gemeldet` : "alle gemeldet"));
+  parts.push(kpis);
 
-  // Open ports.
-  right.appendChild(el("h3", "Offene Ports"));
-  if (!h.ports_scanned_at) right.appendChild(el("p", "Noch kein Portscan für diesen Host.", "hint"));
-  else if (!h.ports.length) right.appendChild(el("p", "Keine offenen Ports gefunden.", "hint"));
+  // Timeline.
+  const tl = el("section", undefined, "card timeline");
+  renderTimeline(tl, h, events, () => renderDevice());
+  parts.push(tl);
+
+  // Ports (open now or in the range) and events side by side.
+  const cols = el("div", undefined, "device-cols");
+  const portCard = el("section", undefined, "card");
+  portCard.appendChild(el("h3", "Ports"));
+  const shown = [...new Set([...h.ports.map((p) => p.port), ...st.ports])];
+  const byCat = (p) => { const cur = h.ports.find((x) => x.port === p); return catRank(cur && cur.service ? cur.service.category : "other"); };
+  shown.sort((a, b) => (h.ports.some((x) => x.port === b) - h.ports.some((x) => x.port === a)) || byCat(a) - byCat(b) || a - b);
+  if (!shown.length) portCard.appendChild(el("p", h.ports_scanned_at ? "Keine offenen Ports." : "Noch kein Portscan für dieses Gerät.", "hint"));
   else {
     const table = document.createElement("table");
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const t of ["Port", "Dienst", "Offen seit", ""]) hr.appendChild(el("th", t));
+    for (const t of ["Port", "Dienst", `Offen (${rangeLabel})`, "Status", ""]) hr.appendChild(el("th", t));
     thead.appendChild(hr);
     const tbody = document.createElement("tbody");
-    const byCat = (p) => catRank(p.service ? p.service.category : "other");
-    for (const p of [...h.ports].sort((a, b) => byCat(a) - byCat(b) || a.port - b.port)) {
+    for (const port of shown) {
+      const cur = h.ports.find((x) => x.port === port);
       const tr = document.createElement("tr");
-      cell(tr, String(p.port), "mono");
+      cell(tr, String(port), "mono");
       const svc = cell(tr, "");
-      svc.appendChild(serviceLabel(p.service));
-      if (p.service) svc.append(" ", el("span", p.service.category_label, "pill cat cat-" + p.service.category));
-      cell(tr, fmt(p.first_seen));
-      cell(tr, "", "bell-cell").appendChild(reportToggle(h.network_id, h.ip, p.port, h.quiet_ports.includes(p.port), () => reloadHost(h)));
+      if (cur) {
+        svc.appendChild(serviceLabel(cur.service));
+        if (cur.service) svc.append(" ", el("span", cur.service.category_label, "pill cat cat-" + cur.service.category));
+      } else svc.appendChild(el("span", "–", "muted"));
+      const share = (st.spans.get(port) || []).reduce((sum, [f, t]) => sum + Math.max(0, Math.min(t, st.now) - Math.max(f, st.start)), 0) / (st.now - st.start);
+      const sc = cell(tr, "", "nowrap");
+      const mini = el("span", undefined, "mini");
+      const fill = el("i");
+      fill.style.width = Math.max(share * 100, share > 0 ? 2 : 0) + "%";
+      mini.appendChild(fill);
+      sc.append(mini, " ", el("span", Math.round(share * 100) + " %", "muted small"));
+      const spans = st.spans.get(port) || [];
+      const lastClose = spans.length ? Math.max(...spans.map(([, t]) => t)) : 0;
+      const day = (t) => new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
+      const stc = cell(tr, cur ? "offen seit " + day(cur.first_seen) : "zu seit " + day(lastClose), "nowrap" + (cur ? "" : " muted"));
+      stc.title = cur ? "offen seit " + fmt(cur.first_seen) : "zuletzt offen bis " + fmt(lastClose);
+      cell(tr, "", "bell-cell").appendChild(reportToggle(h.network_id, h.ip, port, h.quiet_ports.includes(port), () => renderDevice()));
       tbody.appendChild(tr);
     }
     table.append(thead, tbody);
-    right.appendChild(table);
+    portCard.appendChild(table);
   }
+  quietPortsSection(h, portCard);
 
-  quietPortsSection(h, right);
+  const facts = el("dl", undefined, "facts");
+  const fact = (k, v, c) => { facts.append(el("dt", k), el("dd", v, c)); };
+  fact("Netz", networkName(h.network_id));
+  fact("IP-Adresse", h.ip, "mono");
+  fact("Gefundener Hostname", h.hostname || "keiner (kein Reverse-DNS-Eintrag)");
+  fact("Eigener Name", h.custom_name || "–");
+  fact("Zuerst gesehen", fmt(h.first_seen));
+  fact("Zuletzt gesehen", fmt(h.last_seen));
+  fact("Letzter Portscan", h.ports_scanned_at ? fmt(h.ports_scanned_at) : "noch keiner");
+  const factCard = el("section", undefined, "card");
+  factCard.append(el("h3", "Stammdaten"), facts);
 
-  // Events of this host.
-  right.appendChild(el("h3", "Ereignisse"));
-  const evBox = el("div");
-  right.appendChild(evBox);
-  let events;
-  try {
-    events = await api("GET", `/api/v1/admin/events?limit=20&baseline=1&network_id=${h.network_id}&ip=${encodeURIComponent(h.ip)}`);
-  } catch (e) { evBox.appendChild(el("p", "Fehler: " + e.message, "error")); return; }
-  if (!events.length) { evBox.appendChild(el("p", "Keine Ereignisse.", "hint")); return; }
-  const table = document.createElement("table");
-  const tbody = document.createElement("tbody");
-  const seen = new Set();
-  for (const e of events) {
-    const tr = document.createElement("tr");
-    cell(tr, fmt(e.at));
-    cell(tr, "").appendChild(el("span", severityLabel[e.severity] || e.severity, "sev sev-" + e.severity));
-    const m = cell(tr, e.message);
-    if (e.baseline) m.appendChild(el("span", " Initialbestand", "hint"));
-    quietControl(m, e, h, seen);
-    tbody.appendChild(tr);
+  const evCard = el("section", undefined, "card");
+  evCard.appendChild(el("h3", "Ereignisse"));
+  if (!events.length) evCard.appendChild(el("p", "Keine Ereignisse.", "hint"));
+  else {
+    const list = el("div", undefined, "ev-list");
+    const seen = new Set();
+    // On the device's own page its name in every message is noise: drop
+    // the IP and a following "(name)" if it is one of the device's names
+    // (other parentheses, e.g. "(http)", are services and stay).
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const names = [h.custom_name && h.hostname ? `${h.custom_name}, ${h.hostname}` : "", h.custom_name, h.hostname].filter(Boolean).map(esc);
+    const ipRe = new RegExp("\\s?(?:auf |für )?" + esc(h.ip) + "(?!\\d)" + (names.length ? `(?: \\((?:${names.join("|")})\\))?` : ""));
+    const shortMsg = (e) => e.message.replace(/ – Reporting deaktiviert$/, "").replace(ipRe, "");
+    let shown = 0;
+    const more = el("button", "", "ghost small");
+    more.type = "button";
+    const page = () => {
+      const next = events.slice(shown, shown + 15);
+      for (const e of next) {
+        const row = el("div", undefined, "ev-row");
+        row.appendChild(el("span", fmt(e.at), "muted small"));
+        const body = el("span", undefined);
+        body.append(el("span", severityLabel[e.severity] || e.severity, "sev sev-" + e.severity), " ", shortMsg(e));
+        if (e.baseline) body.appendChild(el("span", " Initialbestand", "hint"));
+        quietControl(body, e, h, seen);
+        row.appendChild(body);
+        list.appendChild(row);
+      }
+      shown += next.length;
+      more.textContent = `Mehr anzeigen (${events.length - shown} weitere)`;
+      more.hidden = shown >= events.length;
+    };
+    more.addEventListener("click", page);
+    page();
+    evCard.append(list, more);
   }
-  table.appendChild(tbody);
-  evBox.appendChild(table);
+  const colLeft = el("div", undefined, "device-col");
+  colLeft.append(portCard, factCard);
+  const colRight = el("div", undefined, "device-col");
+  colRight.appendChild(evCard);
+  cols.append(colLeft, colRight);
+  parts.push(cols);
+  view.replaceChildren(...parts);
 }
 
 // --- Ports marked as OK ("quiet"): they may open and close without a
@@ -602,7 +685,7 @@ function reportToggle(networkID, ip, port, quiet, onChange) {
 // afterQuietChange refreshes what shows reporting state.
 async function afterQuietChange(networkID, ip) {
   if (currentTab === "events") await renderEvents();
-  if ($("#host-dialog").open) await reloadHost({ network_id: networkID, ip });
+  if (currentTab === "device") await renderDevice();
 }
 
 // quietControl adds the reporting bell to the message cell of a port
@@ -669,12 +752,10 @@ function quietPortsSection(h, box) {
   box.append(form, msg);
 }
 
-// reloadHost refreshes the host list and, if open, the host panel.
+// reloadHost refreshes the page that shows h.
 async function reloadHost(h) {
-  await renderHosts();
-  const hosts = await api("GET", `/api/v1/admin/hosts?network_id=${h.network_id}`);
-  const fresh = hosts.find((x) => x.ip === h.ip);
-  if (fresh && $("#host-dialog").open) await showHost(fresh);
+  if (currentTab === "device") await renderDevice();
+  else if (currentTab === "hosts") await renderHosts();
 }
 
 // openQuietDialog asks on which hosts port should count as OK: the host
@@ -740,7 +821,7 @@ async function openQuietDialog(networkID, ip, port) {
       await api("POST", "/api/v1/admin/hosts/quiet-port", { network_id: networkID, port, ips, quiet: true });
       dlg.close();
       if (currentTab === "events") await renderEvents();
-      if (host) await reloadHost(host);
+      if (currentTab === "device") await renderDevice();
     } catch (e) { message(msg, "Fehler: " + e.message, true); }
     finally { save.disabled = false; }
   };
@@ -750,6 +831,178 @@ function setupQuietDialog() {
   const dlg = $("#quiet-dialog");
   $("#quiet-cancel").addEventListener("click", () => dlg.close());
   dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+}
+
+// --- Host timeline: when the device was seen and which ports were open,
+// rebuilt from the host's absences and its events.
+
+const timelineRanges = [["24 Std.", 24], ["7 Tage", 7 * 24], ["30 Tage", 30 * 24]];
+let timelineHours = 7 * 24;
+
+// span formats a duration in ms: "45 Min.", "3 Std. 10 Min.", "2 Tage 4 Std.".
+function span(ms) {
+  const min = Math.max(1, Math.round(ms / 60000));
+  if (min < 60) return `${min} Min.`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 48) return m ? `${h} Std. ${m} Min.` : `${h} Std.`;
+  const d = Math.floor(h / 24), rh = h % 24;
+  return rh ? `${d} Tage ${rh} Std.` : `${d} Tage`;
+}
+
+const ms = (ts) => new Date(ts).getTime();
+
+// hostGaps returns the stretches in which h was not seen: stored
+// absences, offline events from before absences were recorded, and the
+// current absence if it missed the network's last discovery run.
+function hostGaps(h, events, now) {
+  const gaps = h.absences.map((a) => [ms(a.from), ms(a.to)]);
+  const asc = [...events].reverse();
+  for (let i = 0; i < asc.length; i++) {
+    const e = asc[i];
+    if (e.type !== "host.offline" || !e.details || !e.details.last_seen) continue;
+    const from = ms(e.details.last_seen);
+    // Back: the host.back event, else the next sign of life (any later
+    // event, or the last sighting if the host is online now).
+    const later = asc.slice(i + 1);
+    const back = later.find((x) => x.type === "host.back") || (h.offline_level ? null : later.find((x) => x.type !== "host.offline"));
+    gaps.push([from, back ? ms(back.at) : h.offline_level ? now : ms(h.last_seen)]);
+  }
+  const net = networks.find((n) => n.id === h.network_id);
+  if (net && net.discovery_done_at && ms(h.last_seen) < ms(net.discovery_done_at)) gaps.push([ms(h.last_seen), now]);
+  // Merge overlaps.
+  gaps.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const g of gaps) {
+    const last = out[out.length - 1];
+    if (last && g[0] <= last[1]) last[1] = Math.max(last[1], g[1]);
+    else out.push([...g]);
+  }
+  return out;
+}
+
+// portSpans returns, per port, the stretches in which it was open, from
+// the port baseline, port.opened/closed events and the open ports now.
+function portSpans(h, events, now) {
+  const spans = new Map(); // port -> [[from, to]]
+  const open = new Map(); // port -> since
+  const add = (port, from, to) => {
+    if (!spans.has(port)) spans.set(port, []);
+    spans.get(port).push([from, to]);
+  };
+  const firstScan = events.length ? Math.min(...events.map((e) => ms(e.at))) : now;
+  for (const e of [...events].reverse()) {
+    const d = e.details || {};
+    const at = ms(e.at);
+    if (e.type === "ports.baseline") for (const p of d.ports || []) if (!open.has(p)) open.set(p, at);
+    if (e.type === "port.opened" && d.port && !open.has(d.port)) open.set(d.port, at);
+    if (e.type === "port.closed" && d.port) {
+      // Closed without a known opening: open since the start of the data.
+      add(d.port, open.has(d.port) ? open.get(d.port) : firstScan, at);
+      open.delete(d.port);
+    }
+  }
+  for (const p of h.ports) add(p.port, open.has(p.port) ? Math.min(open.get(p.port), ms(p.first_seen)) : ms(p.first_seen), now);
+  return spans;
+}
+
+// deviceStats computes what the device page shows for the last `hours`.
+function deviceStats(h, events, hours) {
+  const now = Date.now();
+  const start = now - hours * 3600 * 1000;
+  const first = ms(h.first_seen);
+  const gaps = hostGaps(h, events, now);
+  const hostBars = [];
+  let cursor = first;
+  for (const [from, to] of gaps) {
+    if (from > cursor) hostBars.push([cursor, from, "on"]);
+    hostBars.push([from, to, "off"]);
+    cursor = Math.max(cursor, to);
+  }
+  if (cursor < now) hostBars.push([cursor, now, "on"]);
+  const clip = ([f, t]) => Math.max(0, Math.min(t, now) - Math.max(f, start));
+  const seenMs = hostBars.filter((b) => b[2] === "on").reduce((sum, b) => sum + clip(b), 0);
+  const spans = portSpans(h, events, now);
+  const ports = [...spans.keys()].filter((p) => spans.get(p).some(([, to]) => to > start)).sort((a, b) => a - b);
+  return { now, start, first, gaps, gapsInRange: gaps.filter(([, t]) => t > start), hostBars, seenMs, spans, ports };
+}
+
+// renderTimeline draws the history of h into box. onRange is called after
+// the range was changed (default: redraw only the timeline).
+function renderTimeline(box, h, events, onRange) {
+  box.replaceChildren();
+  const head = el("div", undefined, "title-row");
+  head.appendChild(el("h3", "Verlauf"));
+  const pick = el("div", undefined, "seg");
+  for (const [label, hours] of timelineRanges) {
+    const b = el("button", label, hours === timelineHours ? "active" : "");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(hours === timelineHours));
+    b.addEventListener("click", () => {
+      timelineHours = hours;
+      if (onRange) onRange(); else renderTimeline(box, h, events);
+    });
+    pick.appendChild(b);
+  }
+  head.appendChild(pick);
+  box.appendChild(head);
+
+  const st = deviceStats(h, events, timelineHours);
+  const { now, start } = st;
+  const total = now - start;
+  const pos = (t) => ((Math.min(Math.max(t, start), now) - start) / total) * 100;
+  const chart = el("div", undefined, "tl");
+
+  function row(label, sub, bars, cls) {
+    const r = el("div", undefined, "tl-row " + (cls || ""));
+    const l = el("div", undefined, "tl-label");
+    l.appendChild(el("span", label, "mono"));
+    if (sub) l.appendChild(el("span", " " + sub, "muted small"));
+    l.title = label + (sub ? " " + sub : "");
+    const track = el("div", undefined, "tl-track");
+    for (const [from, to, kind, tip] of bars) {
+      if (to <= start || from >= now) continue;
+      const bar = el("div", undefined, "tl-bar " + kind);
+      bar.style.left = pos(from) + "%";
+      bar.style.width = Math.max(pos(to) - pos(from), 0.4) + "%";
+      bar.title = tip;
+      track.appendChild(bar);
+    }
+    r.append(l, track);
+    chart.appendChild(r);
+  }
+  const when = (from, to) => `${fmt(from)} – ${to >= now - 60000 ? "jetzt" : fmt(to)} (${span(to - from)})`;
+
+  row("Gerät", "", st.hostBars.map(([f, t, kind]) => [f, t, kind, (kind === "on" ? "Gesehen: " : "Nicht gesehen: ") + when(f, t)]), "tl-host");
+  for (const p of st.ports) {
+    const cur = h.ports.find((x) => x.port === p);
+    const name = cur && cur.service ? cur.service.name : "";
+    const quiet = h.quiet_ports.includes(p);
+    const bars = st.spans.get(p).map(([from, to]) => [from, to, "open" + (quiet ? " quiet" : ""), `Port ${p} offen: ${when(from, to)}`]);
+    row(String(p), name + (quiet ? " · ohne Reporting" : ""), bars);
+  }
+  if (!st.ports.length) chart.appendChild(el("p", h.ports_scanned_at ? "Im gewählten Zeitraum keine offenen Ports." : "Noch kein Portscan.", "hint"));
+
+  const axis = el("div", undefined, "tl-row tl-axis");
+  axis.appendChild(el("div", "", "tl-label"));
+  const ticks = el("div", undefined, "tl-track");
+  const n = timelineHours <= 24 ? 6 : timelineHours <= 168 ? 7 : 6;
+  for (let i = 0; i <= n; i++) {
+    const d = new Date(start + (total * i) / n);
+    const text = timelineHours <= 24
+      ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+    const tick = el("span", i === n ? "jetzt" : text, "tl-tick");
+    tick.style.left = (i / n) * 100 + "%";
+    ticks.appendChild(tick);
+  }
+  axis.appendChild(ticks);
+  chart.appendChild(axis);
+  box.appendChild(chart);
+
+  const legend = el("p", undefined, "tl-legend hint");
+  legend.append(el("span", "", "tl-key on"), " gesehen ", el("span", "", "tl-key off"), " nicht gesehen ",
+    el("span", "", "tl-key open"), " Port offen – Maus über einen Balken zeigt die Zeiten. Vor dem ersten Fund bleibt die Zeile leer.");
+  box.appendChild(legend);
 }
 
 // every formats an interval in minutes: "30 Min.", "2 Std.", "90 Min.".
@@ -1461,7 +1714,6 @@ async function renderAudit() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of $$(".tab")) b.addEventListener("click", () => selectTab(b.dataset.tab));
-  setupHostDialog();
   setupQuietDialog();
   setupNetworkDialog();
   $("#export-token-form").addEventListener("submit", createExportToken);
