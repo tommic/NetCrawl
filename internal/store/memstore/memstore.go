@@ -405,6 +405,7 @@ func cloneNetwork(n store.Network) store.Network {
 func cloneHost(h store.Host) store.Host {
 	h.Ports = slices.Clone(h.Ports)
 	h.QuietPorts = slices.Clone(h.QuietPorts)
+	h.Absences = slices.Clone(h.Absences)
 	h.PortsScannedAt = cloneTime(h.PortsScannedAt)
 	return h
 }

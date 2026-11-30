@@ -215,6 +215,8 @@ type HostView struct {
 	Ports          []PortView `json:"ports"`
 	// QuietPorts are marked as OK: opening and closing is not notified.
 	QuietPorts []int `json:"quiet_ports"`
+	// Absences: past stretches in which the host was not seen.
+	Absences []store.Absence `json:"absences"`
 }
 
 // PortView is an open port of a host.
@@ -255,6 +257,9 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 		}
 		if v.QuietPorts == nil {
 			v.QuietPorts = []int{}
+		}
+		if v.Absences = h.Absences; v.Absences == nil {
+			v.Absences = []store.Absence{}
 		}
 		for _, p := range h.Ports {
 			pv := PortView{Port: p.Port, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen}

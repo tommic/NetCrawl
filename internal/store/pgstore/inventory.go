@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"sort"
@@ -21,6 +22,13 @@ func ints(v []int32) []int {
 		out[i] = int(p)
 	}
 	return out
+}
+
+func nonNilAbsences(v []store.Absence) []store.Absence {
+	if v == nil {
+		return []store.Absence{}
+	}
+	return v
 }
 
 func nonNil(v []string) []string {
@@ -130,7 +138,7 @@ type querier interface {
 // is 0.
 func loadHosts(ctx context.Context, q querier, networkID int64) ([]store.Host, error) {
 	rows, err := q.Query(ctx, `SELECT network_id, ip, hostname, custom_name, first_seen, last_seen, important, offline_level,
-		ports_scanned_at, quiet_ports FROM hosts WHERE $1 = 0 OR network_id = $1`, networkID)
+		ports_scanned_at, quiet_ports, absences FROM hosts WHERE $1 = 0 OR network_id = $1`, networkID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +151,18 @@ func loadHosts(ctx context.Context, q querier, networkID int64) ([]store.Host, e
 	for rows.Next() {
 		var h store.Host
 		var quiet []int32
+		var absences []byte
 		if err := rows.Scan(&h.NetworkID, &h.IP, &h.Hostname, &h.CustomName, &h.FirstSeen, &h.LastSeen, &h.Important,
-			&h.OfflineLevel, &h.PortsScannedAt, &quiet); err != nil {
+			&h.OfflineLevel, &h.PortsScannedAt, &quiet, &absences); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if err := json.Unmarshal(absences, &h.Absences); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if len(h.Absences) == 0 {
+			h.Absences = nil
 		}
 		if len(quiet) > 0 {
 			h.QuietPorts = ints(quiet)
@@ -231,12 +247,16 @@ func (s *Store) UpdateInventory(ctx context.Context, networkID int64, fn store.I
 		if !ok {
 			continue
 		}
-		batch.Queue(`INSERT INTO hosts (network_id, ip, hostname, first_seen, last_seen, important, offline_level, ports_scanned_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		absences, err := json.Marshal(nonNilAbsences(h.Absences))
+		if err != nil {
+			return err
+		}
+		batch.Queue(`INSERT INTO hosts (network_id, ip, hostname, first_seen, last_seen, important, offline_level, ports_scanned_at, absences)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (network_id, ip) DO UPDATE SET hostname = EXCLUDED.hostname, first_seen = EXCLUDED.first_seen,
 			last_seen = EXCLUDED.last_seen, important = EXCLUDED.important, offline_level = EXCLUDED.offline_level,
-			ports_scanned_at = EXCLUDED.ports_scanned_at`,
-			networkID, ip, h.Hostname, h.FirstSeen, h.LastSeen, h.Important, h.OfflineLevel, h.PortsScannedAt)
+			ports_scanned_at = EXCLUDED.ports_scanned_at, absences = EXCLUDED.absences`,
+			networkID, ip, h.Hostname, h.FirstSeen, h.LastSeen, h.Important, h.OfflineLevel, h.PortsScannedAt, string(absences))
 		batch.Queue(`DELETE FROM host_ports WHERE network_id = $1 AND ip = $2`, networkID, ip)
 		for _, p := range h.Ports {
 			sv := p.Service

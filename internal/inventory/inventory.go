@@ -213,7 +213,27 @@ func (u *updater) markSeen(ip, hostname string) {
 		}
 		h.Hostname = hostname
 	}
+	u.recordAbsence(h)
 	h.LastSeen = u.now
+}
+
+// maxAbsences caps the absences kept per host.
+const maxAbsences = 1000
+
+// recordAbsence notes the stretch since h was last seen if it missed the
+// last completed discovery run (measured against runs, like offline
+// events, so a crawler outage is no absence). Old entries are dropped.
+func (u *updater) recordAbsence(h *store.Host) {
+	if ref := u.n.DiscoveryDoneAt; ref != nil && h.LastSeen.Before(*ref) {
+		h.Absences = append(h.Absences, store.Absence{From: h.LastSeen, To: u.now})
+	}
+	cut := 0
+	for cut < len(h.Absences) && (u.now.Sub(h.Absences[cut].To) > store.AbsenceRetention || len(h.Absences)-cut > maxAbsences) {
+		cut++
+	}
+	if cut > 0 {
+		h.Absences = append([]store.Absence(nil), h.Absences[cut:]...)
+	}
 }
 
 // comparePorts updates the port baseline of a host that answered a port

@@ -42,7 +42,7 @@ Die Schwellen sind pro Netz einstellbar.
 
 Beim Portscan erkennt der Crawler, welche Software hinter jedem offenen Port läuft (z. B. „OpenSSH 9.6p1“, „nginx 1.24.0“). Ist **nmap** auf dem Crawler installiert, nutzt er `nmap -sV` (genau, kennt tausende Dienste); sonst liest er selbst Banner, HTTP-Header und TLS aus (gängige Dienste wie OpenSSH, nginx, Apache, Postfix, MySQL/MariaDB, FTP). Das Docker-Image des Crawlers bringt nmap mit; bei der Installation per Skript: `sudo apt install nmap`.
 
-Die Diensterkennung hat einen eigenen Zeitplan pro Netz („Diensterkennung alle …“, Standard 24 Std.): Der Portscan kann z. B. stündlich laufen, Software und Versionen werden nur einmal am Tag ermittelt – das schont empfindliche Geräte und die Logs. Neue Geräte und „Portscan jetzt“ bekommen sie immer. Kontaktiert werden nur Ports, die der Portscan gerade offen gefunden hat. Ergebnis: Seite **Dienste** (Software mit Versionen und Geräten, Suche) und im Host-Panel. Abschalten auf dem Crawler: `"no_service_detection": true` in der `agent.json`.
+Die Diensterkennung hat einen eigenen Zeitplan pro Netz („Diensterkennung alle …“, Standard 24 Std.): Der Portscan kann z. B. stündlich laufen, Software und Versionen werden nur einmal am Tag ermittelt – das schont empfindliche Geräte und die Logs. Neue Geräte und „Portscan jetzt“ bekommen sie immer. Kontaktiert werden nur Ports, die der Portscan gerade offen gefunden hat. Ergebnis: Seite **Dienste** (Software mit Versionen und Geräten, Suche) und auf der Geräteseite. Abschalten auf dem Crawler: `"no_service_detection": true` in der `agent.json`.
 
 ### Export für KI-Agenten
 

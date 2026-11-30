@@ -184,7 +184,21 @@ type Host struct {
 	// and close without a notification (sorted). Scan results never
 	// change them.
 	QuietPorts []int
+	// Absences are the past stretches in which the host missed at least
+	// one completed discovery run, oldest first (kept AbsenceRetention).
+	// A current absence is not listed: it runs from LastSeen until now.
+	Absences []Absence
 }
+
+// Absence is a stretch in which a host was not seen: From is when it was
+// last seen before, To when it was seen again.
+type Absence struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// AbsenceRetention is how long absences are kept.
+const AbsenceRetention = 90 * 24 * time.Hour
 
 // IsQuiet reports whether port is one of the host's quiet ports.
 func (h Host) IsQuiet(port int) bool {
