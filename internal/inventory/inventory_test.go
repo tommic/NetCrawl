@@ -181,6 +181,44 @@ func TestPortBaselineAndChanges(t *testing.T) {
 	}
 }
 
+// A port marked as OK may open and close without notification: its
+// events are info and quiet. Other ports of the same host still warn.
+func TestQuietPorts(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.apply(protocol.JobKindDiscovery, t0, map[string]string{"10.0.0.5": "usw:"})
+	f.apply(protocol.JobKindPorts, t0.Add(time.Hour), map[string]string{"10.0.0.5": "usw:80"})
+	if err := f.st.SetHostQuietPort(ctx, f.id, "10.0.0.5", 22, true); err != nil {
+		t.Fatal(err)
+	}
+
+	ev := f.apply(protocol.JobKindPorts, t0.Add(2*time.Hour), map[string]string{"10.0.0.5": "usw:22,80,23"})
+	expect(t, ev, "port.opened/info@10.0.0.5 port.opened/warning@10.0.0.5")
+	if !ev[0].Quiet || ev[1].Quiet || !strings.Contains(ev[0].Message, "Port 22") || !strings.HasSuffix(ev[0].Message, QuietNote) {
+		t.Errorf("opened: %+v", ev)
+	}
+	ev = f.apply(protocol.JobKindPorts, t0.Add(3*time.Hour), map[string]string{"10.0.0.5": "usw:80,23"})
+	expect(t, ev, "port.closed/info@10.0.0.5")
+	if !ev[0].Quiet || !strings.HasSuffix(ev[0].Message, QuietNote) {
+		t.Errorf("closed: %+v", ev)
+	}
+	// The service found on the port goes before the note.
+	res := resultOf(map[string]string{"10.0.0.5": "usw:22,80,23"})
+	h := res.Networks[0].Hosts["10.0.0.5"]
+	h.Details = map[int]result.PortInfo{22: {Service: "ssh", Product: "Dropbear sshd"}}
+	res.Networks[0].Hosts["10.0.0.5"] = h
+	ev = f.applyResult(protocol.JobKindPorts, t0.Add(4*time.Hour), res)
+	if len(ev) != 1 || !strings.HasSuffix(ev[0].Message, "(Dropbear sshd)"+QuietNote) {
+		t.Errorf("with service: %+v", ev)
+	}
+	pending, _ := f.st.PendingEvents(ctx, t0, []string{store.SeverityInfo, store.SeverityWarning, store.SeverityCritical}, 100)
+	for _, e := range pending {
+		if e.Quiet {
+			t.Errorf("quiet event pending: %+v", e)
+		}
+	}
+}
+
 func TestOfflineAndBack(t *testing.T) {
 	f := newFixture(t)
 	disc := protocol.JobKindDiscovery
@@ -280,5 +318,19 @@ func TestServices(t *testing.T) {
 	expect(t, ev, "port.opened/warning@10.0.0.5")
 	if !strings.HasSuffix(ev[0].Message, "(MySQL 8.0.36)") {
 		t.Errorf("message %q", ev[0].Message)
+	}
+}
+
+func TestLabel(t *testing.T) {
+	for _, c := range []struct{ host, alias, want string }{
+		{"", "", "10.0.0.2"},
+		{"usw.intern", "", "10.0.0.2 (usw.intern)"},
+		{"", "Switch Garage", "10.0.0.2 (Switch Garage)"},
+		{"usw.intern", "Switch Garage", "10.0.0.2 (Switch Garage, usw.intern)"},
+		{"usw.intern", "usw.intern", "10.0.0.2 (usw.intern)"},
+	} {
+		if got := label("10.0.0.2", c.host, c.alias); got != c.want {
+			t.Errorf("label(%q, %q) = %q, want %q", c.host, c.alias, got, c.want)
+		}
 	}
 }

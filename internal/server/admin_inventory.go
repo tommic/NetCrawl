@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"netcrawler/internal/inventory"
 	"netcrawler/internal/ports"
 	"netcrawler/internal/servicecat"
 	"netcrawler/internal/store"
@@ -23,6 +25,8 @@ func (s *Server) registerInventoryRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/admin/hosts", s.admin(s.handleListHosts))
 	mux.Handle("POST /api/v1/admin/hosts/important", s.admin(s.handleSetImportant))
 	mux.Handle("POST /api/v1/admin/hosts/name", s.admin(s.handleSetHostName))
+	mux.Handle("POST /api/v1/admin/hosts/quiet-port", s.admin(s.handleSetQuietPort))
+	mux.Handle("GET /api/v1/admin/hosts/port-changes", s.admin(s.handlePortChanges))
 	mux.Handle("GET /api/v1/admin/network-options", s.admin(s.handleNetworkOptions))
 	mux.Handle("GET /api/v1/admin/events", s.admin(s.handleListEvents))
 }
@@ -209,6 +213,8 @@ type HostView struct {
 	Important      bool       `json:"important"`
 	PortsScannedAt *time.Time `json:"ports_scanned_at,omitempty"`
 	Ports          []PortView `json:"ports"`
+	// QuietPorts are marked as OK: opening and closing is not notified.
+	QuietPorts []int `json:"quiet_ports"`
 }
 
 // PortView is an open port of a host.
@@ -245,7 +251,10 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 		v := HostView{
 			NetworkID: h.NetworkID, IP: h.IP, Hostname: h.Hostname, CustomName: h.CustomName, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
 			Online: h.OfflineLevel == "", OfflineLevel: h.OfflineLevel, Important: h.Important,
-			PortsScannedAt: h.PortsScannedAt, Ports: []PortView{},
+			PortsScannedAt: h.PortsScannedAt, Ports: []PortView{}, QuietPorts: h.QuietPorts,
+		}
+		if v.QuietPorts == nil {
+			v.QuietPorts = []int{}
 		}
 		for _, p := range h.Ports {
 			pv := PortView{Port: p.Port, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen}
@@ -344,6 +353,8 @@ type EventView struct {
 	Details   json.RawMessage `json:"details"`
 	JobID     string          `json:"job_id,omitempty"`
 	Baseline  bool            `json:"baseline"`
+	// Quiet: about a port marked as OK, never notified.
+	Quiet bool `json:"quiet"`
 }
 
 func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
@@ -362,7 +373,145 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]EventView, 0, len(events))
 	for _, e := range events {
-		out = append(out, EventView{e.ID, e.At, e.NetworkID, e.IP, e.Type, e.Severity, e.Message, e.Details, e.JobID, e.Baseline})
+		out = append(out, EventView{e.ID, e.At, e.NetworkID, e.IP, e.Type, e.Severity, e.Message, e.Details, e.JobID, e.Baseline, e.Quiet})
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// QuietPortRequest marks a port as OK (or not) on one or more hosts of a
+// network.
+type QuietPortRequest struct {
+	NetworkID int64    `json:"network_id"`
+	Port      int      `json:"port"`
+	IPs       []string `json:"ips"`
+	Quiet     bool     `json:"quiet"`
+}
+
+// maxQuietPortHosts limits how many hosts one request may change.
+const maxQuietPortHosts = 1024
+
+func (s *Server) handleSetQuietPort(w http.ResponseWriter, r *http.Request) {
+	var req QuietPortRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Port < 1 || req.Port > 65535 {
+		s.serviceError(w, invalid("port must be between 1 and 65535"))
+		return
+	}
+	if len(req.IPs) == 0 || len(req.IPs) > maxQuietPortHosts {
+		s.serviceError(w, invalid("ips must list 1 to %d hosts", maxQuietPortHosts))
+		return
+	}
+	// Check all hosts first, so a typo changes nothing.
+	hosts, err := s.st.Hosts(r.Context(), req.NetworkID)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	known := map[string]bool{}
+	for _, h := range hosts {
+		known[h.IP] = h.NetworkID == req.NetworkID
+	}
+	for _, ip := range req.IPs {
+		if !known[ip] {
+			writeError(w, http.StatusNotFound, "host not found: "+ip)
+			return
+		}
+	}
+	for _, ip := range req.IPs {
+		if err := s.st.SetHostQuietPort(r.Context(), req.NetworkID, ip, req.Port, req.Quiet); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
+	_ = s.st.Audit(r.Context(), adminFrom(r.Context()).Username, "host.quiet_port", map[string]any{
+		"network_id": req.NetworkID, "port": req.Port, "ips": req.IPs, "quiet": req.Quiet,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// PortChangesView is a host whose port opened or closed recently, as a
+// candidate for marking that port as OK.
+type PortChangesView struct {
+	IP      string    `json:"ip"`
+	Name    string    `json:"name"`
+	Changes int       `json:"changes"`
+	LastAt  time.Time `json:"last_at"`
+	Quiet   bool      `json:"quiet"`
+	Open    bool      `json:"open"`
+}
+
+// portChangesScan is how many recent events are searched.
+const portChangesScan = 5000
+
+// handlePortChanges lists the hosts of a network on which a port opened or
+// closed in the last days (default 7), most changes first.
+func (s *Server) handlePortChanges(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	nid, _ := strconv.ParseInt(q.Get("network_id"), 10, 64)
+	port, _ := strconv.Atoi(q.Get("port"))
+	days, _ := strconv.Atoi(q.Get("days"))
+	if days <= 0 || days > 90 {
+		days = 7
+	}
+	if nid < 1 || port < 1 || port > 65535 {
+		s.serviceError(w, invalid("network_id and port are required"))
+		return
+	}
+	since := s.now().Add(-time.Duration(days) * 24 * time.Hour)
+	events, err := s.st.ListEvents(r.Context(), store.EventFilter{NetworkID: nid, Limit: portChangesScan})
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	hosts, err := s.st.Hosts(r.Context(), nid)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	byIP := map[string]store.Host{}
+	for _, h := range hosts {
+		byIP[h.IP] = h
+	}
+	found := map[string]*PortChangesView{}
+	var order []string
+	for _, e := range events {
+		if e.At.Before(since) {
+			break // newest first
+		}
+		if e.Type != inventory.TypePortOpened && e.Type != inventory.TypePortClosed {
+			continue
+		}
+		var d struct {
+			Port int `json:"port"`
+		}
+		if json.Unmarshal(e.Details, &d) != nil || d.Port != port {
+			continue
+		}
+		h, ok := byIP[e.IP]
+		if !ok {
+			continue
+		}
+		v := found[e.IP]
+		if v == nil {
+			name := h.CustomName
+			if name == "" {
+				name = h.Hostname
+			}
+			v = &PortChangesView{IP: e.IP, Name: name, LastAt: e.At, Quiet: h.IsQuiet(port)}
+			for _, p := range h.Ports {
+				v.Open = v.Open || p.Port == port
+			}
+			found[e.IP] = v
+			order = append(order, e.IP)
+		}
+		v.Changes++
+	}
+	out := make([]PortChangesView, 0, len(order))
+	for _, ip := range order {
+		out = append(out, *found[ip])
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Changes > out[j].Changes })
 	writeJSON(w, http.StatusOK, out)
 }

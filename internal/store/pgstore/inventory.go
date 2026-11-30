@@ -130,7 +130,7 @@ type querier interface {
 // is 0.
 func loadHosts(ctx context.Context, q querier, networkID int64) ([]store.Host, error) {
 	rows, err := q.Query(ctx, `SELECT network_id, ip, hostname, custom_name, first_seen, last_seen, important, offline_level,
-		ports_scanned_at FROM hosts WHERE $1 = 0 OR network_id = $1`, networkID)
+		ports_scanned_at, quiet_ports FROM hosts WHERE $1 = 0 OR network_id = $1`, networkID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,10 +142,14 @@ func loadHosts(ctx context.Context, q querier, networkID int64) ([]store.Host, e
 	index := map[key]int{}
 	for rows.Next() {
 		var h store.Host
+		var quiet []int32
 		if err := rows.Scan(&h.NetworkID, &h.IP, &h.Hostname, &h.CustomName, &h.FirstSeen, &h.LastSeen, &h.Important,
-			&h.OfflineLevel, &h.PortsScannedAt); err != nil {
+			&h.OfflineLevel, &h.PortsScannedAt, &quiet); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if len(quiet) > 0 {
+			h.QuietPorts = ints(quiet)
 		}
 		index[key{h.NetworkID, h.IP}] = len(hosts)
 		hosts = append(hosts, h)
@@ -248,9 +252,9 @@ func (s *Store) UpdateInventory(ctx context.Context, networkID int64, fn store.I
 		if details == nil {
 			details = []byte("null")
 		}
-		batch.Queue(`INSERT INTO events (at, network_id, ip, type, severity, message, details, job_id, baseline)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			e.At, networkID, e.IP, e.Type, e.Severity, e.Message, string(details), e.JobID, e.Baseline)
+		batch.Queue(`INSERT INTO events (at, network_id, ip, type, severity, message, details, job_id, baseline, quiet)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			e.At, networkID, e.IP, e.Type, e.Severity, e.Message, string(details), e.JobID, e.Baseline, e.Quiet)
 	}
 	batch.Queue(`UPDATE networks SET discovery_done_at = $2, portscan_done_at = $3, baseline_done = $4 WHERE id = $1`,
 		networkID, n.DiscoveryDoneAt, n.PortscanDoneAt, n.BaselineDone)
@@ -276,11 +280,22 @@ func (s *Store) SetHostCustomName(ctx context.Context, networkID int64, ip, name
 	return err
 }
 
+func (s *Store) SetHostQuietPort(ctx context.Context, networkID int64, ip string, port int, quiet bool) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE hosts SET quiet_ports = CASE WHEN $4
+		THEN (SELECT array_agg(DISTINCT p ORDER BY p) FROM unnest(array_append(quiet_ports, $3::integer)) AS p)
+		ELSE array_remove(quiet_ports, $3::integer) END
+		WHERE network_id = $1 AND ip = $2`, networkID, ip, port, quiet)
+	if err == nil && tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return err
+}
+
 func (s *Store) ListEvents(ctx context.Context, f store.EventFilter) ([]store.Event, error) {
 	if f.Limit <= 0 {
 		f.Limit = 1000
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, at, coalesce(network_id, 0), ip, type, severity, message, details::text, job_id, baseline
+	rows, err := s.pool.Query(ctx, `SELECT id, at, coalesce(network_id, 0), ip, type, severity, message, details::text, job_id, baseline, quiet
 		FROM events
 		WHERE ($1 = 0 OR network_id = $1) AND ($2 = '' OR ip = $2) AND ($3 OR NOT baseline)
 		ORDER BY at DESC, id DESC LIMIT $4`, f.NetworkID, f.IP, f.IncludeBaseline, f.Limit)
@@ -292,7 +307,7 @@ func (s *Store) ListEvents(ctx context.Context, f store.EventFilter) ([]store.Ev
 	for rows.Next() {
 		var e store.Event
 		var details string
-		if err := rows.Scan(&e.ID, &e.At, &e.NetworkID, &e.IP, &e.Type, &e.Severity, &e.Message, &details, &e.JobID, &e.Baseline); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.NetworkID, &e.IP, &e.Type, &e.Severity, &e.Message, &details, &e.JobID, &e.Baseline, &e.Quiet); err != nil {
 			return nil, err
 		}
 		e.Details = []byte(details)

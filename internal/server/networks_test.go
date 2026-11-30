@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -321,5 +322,72 @@ func TestDisabledCrawlerGetsNothing(t *testing.T) {
 		if a.Action == "scheduler.error" {
 			t.Fatalf("scheduler error for disabled crawler: %s", a.Details)
 		}
+	}
+}
+
+func TestQuietPortAPI(t *testing.T) {
+	f := newNetFixture(t)
+	ctx := context.Background()
+	c := withCookie(f.login())
+	f.do("POST", "/api/v1/admin/networks", "application/json", `{"crawler_id":"lan-1","name":"Heimnetz","targets":["10.0.0.0/28"]}`, c)
+	// Three switches; .2 and .3 had port 22 flapping, .4 only port 80.
+	mustUpdate := func(fn store.InventoryUpdate) {
+		t.Helper()
+		if err := f.st.UpdateInventory(ctx, 1, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustUpdate(func(_ *store.Network, hosts map[string]*store.Host) ([]string, []store.Event, error) {
+		var ev []store.Event
+		for _, ip := range []string{"10.0.0.2", "10.0.0.3", "10.0.0.4"} {
+			hosts[ip] = &store.Host{Hostname: "usw-" + ip[len(ip)-1:], FirstSeen: f.now, LastSeen: f.now}
+		}
+		hosts["10.0.0.2"].Ports = []store.HostPort{{Port: 22, FirstSeen: f.now, LastSeen: f.now}}
+		port := func(at time.Duration, ip, typ string, p int) store.Event {
+			return store.Event{At: f.now.Add(-at), IP: ip, Type: typ, Severity: store.SeverityInfo, Message: "x", Details: json.RawMessage(fmt.Sprintf(`{"port":%d}`, p))}
+		}
+		ev = append(ev,
+			port(10*24*time.Hour, "10.0.0.4", inventory.TypePortOpened, 22), // too old
+			port(3*time.Hour, "10.0.0.2", inventory.TypePortClosed, 22),
+			port(2*time.Hour, "10.0.0.3", inventory.TypePortOpened, 22),
+			port(time.Hour, "10.0.0.2", inventory.TypePortOpened, 22),
+			port(time.Hour, "10.0.0.4", inventory.TypePortOpened, 80),
+		)
+		return []string{"10.0.0.2", "10.0.0.3", "10.0.0.4"}, ev, nil
+	})
+
+	got := decode[[]PortChangesView](t, f.do("GET", "/api/v1/admin/hosts/port-changes?network_id=1&port=22", "", "", c))
+	if len(got) != 2 || got[0].IP != "10.0.0.2" || got[0].Changes != 2 || !got[0].Open || got[0].Name != "usw-2" ||
+		got[1].IP != "10.0.0.3" || got[1].Changes != 1 || got[1].Open || got[0].Quiet {
+		t.Fatalf("port changes = %+v", got)
+	}
+	if resp := f.do("GET", "/api/v1/admin/hosts/port-changes?network_id=1", "", "", c); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("port changes without port: %d", resp.StatusCode)
+	}
+
+	// Mark both at once; an unknown host changes nothing.
+	if resp := f.do("POST", "/api/v1/admin/hosts/quiet-port", "application/json", `{"network_id":1,"port":22,"ips":["10.0.0.2","10.0.0.99"],"quiet":true}`, c); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown host: %d", resp.StatusCode)
+	}
+	for _, body := range []string{`{"network_id":1,"port":0,"ips":["10.0.0.2"],"quiet":true}`, `{"network_id":1,"port":22,"ips":[],"quiet":true}`} {
+		if resp := f.do("POST", "/api/v1/admin/hosts/quiet-port", "application/json", body, c); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", body, resp.StatusCode)
+		}
+	}
+	if resp := f.do("POST", "/api/v1/admin/hosts/quiet-port", "application/json", `{"network_id":1,"port":22,"ips":["10.0.0.2","10.0.0.3"],"quiet":true}`, c); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("mark: %d", resp.StatusCode)
+	}
+	hosts := decode[[]HostView](t, f.do("GET", "/api/v1/admin/hosts", "", "", c))
+	if fmt.Sprint(hosts[0].QuietPorts, hosts[1].QuietPorts, hosts[2].QuietPorts) != "[22] [22] []" {
+		t.Errorf("quiet ports = %+v", hosts)
+	}
+	if got := decode[[]PortChangesView](t, f.do("GET", "/api/v1/admin/hosts/port-changes?network_id=1&port=22", "", "", c)); !got[0].Quiet || !got[1].Quiet {
+		t.Errorf("port changes after marking = %+v", got)
+	}
+	if resp := f.do("POST", "/api/v1/admin/hosts/quiet-port", "application/json", `{"network_id":1,"port":22,"ips":["10.0.0.3"],"quiet":false}`, c); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("unmark: %d", resp.StatusCode)
+	}
+	if hosts := decode[[]HostView](t, f.do("GET", "/api/v1/admin/hosts", "", "", c)); len(hosts[1].QuietPorts) != 0 {
+		t.Errorf("after unmark = %+v", hosts[1])
 	}
 }
