@@ -374,9 +374,53 @@ function importantBox(h, onError) {
 }
 
 
+// osCell shows the inferred operating system; the reasons are its tooltip.
+function osText(h) {
+  if (!h.os) return "–";
+  return h.os.name + (h.os.certain ? "" : " ?");
+}
+function osTitle(h) {
+  if (!h.os) return "Kein Hinweis auf das Betriebssystem (z. B. noch keine Diensterkennung).";
+  return (h.os.certain ? "" : "Vermutung, nur schwacher Hinweis. ") + "Abgeleitet aus: " + h.os.reasons.join("; ");
+}
+
+let hostList = [];
+let hostOS = ""; // family filter of the inventory, "" = all, "none" = unknown
+
 async function renderHosts() {
   const nid = $("#host-network").value;
-  const hosts = await api("GET", `/api/v1/admin/hosts?network_id=${nid}`);
+  hostList = await api("GET", `/api/v1/admin/hosts?network_id=${nid}`);
+  renderHostTable();
+}
+
+function renderHostTable() {
+  const all = hostList;
+  // Chips: all, one per OS family found, unknown.
+  const counts = new Map();
+  for (const h of all) {
+    const k = h.os ? h.os.family : "none";
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  if (hostOS && !counts.has(hostOS)) hostOS = "";
+  const chips = $("#host-chips");
+  chips.replaceChildren();
+  const labels = new Map(all.filter((h) => h.os).map((h) => [h.os.family, h.os.family_label]));
+  const keys = [...labels.keys()].sort((a, b) => counts.get(b) - counts.get(a) || labels.get(a).localeCompare(labels.get(b)));
+  const chip = (key, text) => {
+    const b = el("button", `${text} ${key === "" ? all.length : counts.get(key)}`, "chip" + (hostOS === key ? " active" : ""));
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(hostOS === key));
+    b.addEventListener("click", () => { hostOS = key; renderHostTable(); });
+    chips.appendChild(b);
+  };
+  if (labels.size) {
+    chip("", "Alle");
+    for (const k of keys) chip(k, labels.get(k));
+    if (counts.has("none")) chip("none", "Unbekannt");
+  }
+  chips.hidden = !labels.size;
+
+  const hosts = all.filter((h) => !hostOS || (h.os ? h.os.family : "none") === hostOS);
   const tbody = $("#hosts");
   tbody.replaceChildren();
   for (const h of hosts) {
@@ -385,6 +429,7 @@ async function renderHosts() {
     cell(tr, networkName(h.network_id));
     cell(tr, h.ip, "mono");
     cell(tr, "").appendChild(hostName(h));
+    cell(tr, osText(h), h.os ? (h.os.certain ? "" : "muted") : "muted").title = osTitle(h);
     const [status, cls] = hostStatus(h);
     cell(tr, "").appendChild(el("span", status, "pill " + cls));
     cell(tr, h.ports_scanned_at ? (h.ports.map((p) => p.port).join(", ") || "keine") : "noch kein Portscan");
@@ -402,7 +447,7 @@ async function renderHosts() {
     });
     tbody.appendChild(tr);
   }
-  if (!hosts.length) emptyRow(tbody, 8, "Noch keine Hosts – die erste Host-Erkennung läuft nach dem Anlegen eines Netzes.");
+  if (!hosts.length) emptyRow(tbody, 9, "Noch keine Hosts – die erste Host-Erkennung läuft nach dem Anlegen eines Netzes.");
 }
 
 // ---- Device page: one host with its history, ports and events. Its
@@ -582,6 +627,8 @@ async function renderDevice() {
   fact("IP-Adresse", h.ip, "mono");
   fact("Gefundener Hostname", h.hostname || "keiner (kein Reverse-DNS-Eintrag)");
   fact("Eigener Name", h.custom_name || "–");
+  fact("Betriebssystem", h.os ? (h.os.certain ? h.os.name : h.os.name + " (vermutlich)") : "unbekannt");
+  if (h.os) facts.appendChild(el("dd", "aus " + h.os.reasons.join("; "), "muted small"));
   fact("Zuerst gesehen", fmt(h.first_seen));
   fact("Zuletzt gesehen", fmt(h.last_seen));
   fact("Letzter Portscan", h.ports_scanned_at ? fmt(h.ports_scanned_at) : "noch keiner");

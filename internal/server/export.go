@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"netcrawler/internal/osguess"
 	"netcrawler/internal/protocol"
 	"netcrawler/internal/result"
 	"netcrawler/internal/servicecat"
@@ -196,7 +197,7 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 	fmt.Fprintf(&b, "# NetCrawl-Inventar\n")
 	fmt.Fprintf(&b, "Stand: %s UTC · NetCrawl %s\n", stamp(now), version.Version)
 	fmt.Fprintf(&b, "Inhalt: Netze, Geräte mit offenen Ports und erkannten Diensten, Software-Übersicht, Änderungen der letzten %d Tage.\n", opt.Days)
-	fmt.Fprintf(&b, "Hinweise: \"wichtig\" = vom Admin als wichtig markiert; \"offline\" = in der letzten Host-Erkennung nicht gesehen; Dienste/Versionen per nmap -sV oder Banner.\n")
+	fmt.Fprintf(&b, "Hinweise: \"wichtig\" = vom Admin als wichtig markiert; \"offline\" = in der letzten Host-Erkennung nicht gesehen; Dienste/Versionen per nmap -sV oder Banner; \"System\" = aus Hostname und Diensten abgeleitet, keine echte OS-Erkennung.\n")
 
 	var shown []store.Network
 	for _, n := range networks {
@@ -263,6 +264,13 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 			}
 			line += " · zuerst gesehen " + stamp(h.FirstSeen)
 			fmt.Fprintf(&b, "- %s\n", line)
+			if g, ok := osguess.Of(h); ok {
+				guess := "vermutlich "
+				if g.Certain {
+					guess = ""
+				}
+				fmt.Fprintf(&b, "  System: %s%s (aus %s)\n", guess, g.Name, strings.Join(g.Reasons, "; "))
+			}
 			switch {
 			case h.PortsScannedAt == nil:
 				b.WriteString("  Ports: noch kein Portscan\n")

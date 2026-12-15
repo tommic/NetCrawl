@@ -41,6 +41,17 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The inventory API carries the same guess.
+	hosts := decode[[]HostView](t, f.do("GET", "/api/v1/admin/hosts", "", "", c))
+	for _, h := range hosts {
+		switch {
+		case h.IP == "10.0.0.5" && (h.OS == nil || h.OS.Family != "linux" || h.OS.Name != "Ubuntu" || !h.OS.Certain || h.OS.FamilyLabel != "Linux" || len(h.OS.Reasons) != 1):
+			t.Errorf("os of .5 = %+v", h.OS)
+		case h.IP == "10.0.0.20" && h.OS != nil:
+			t.Errorf("os of .20 = %+v", h.OS)
+		}
+	}
+
 	get := func(path string, auth string) (int, string) {
 		t.Helper()
 		resp := f.do("GET", path, "", "", func(r *http.Request) {
@@ -73,6 +84,7 @@ func TestExport(t *testing.T) {
 		"# NetCrawl-Inventar",
 		"- Heimnetz: 10.0.0.0/24 (ohne 10.0.0.99) · Crawler lan-1 · 2 Geräte, 1 online",
 		"- 10.0.0.5 NAS Keller (DNS: nas.fritz.box) · online · wichtig",
+		"  System: Ubuntu (aus SSH Port 22: OpenSSH 9.6p1 (Ubuntu Linux))\n  22/tcp",
 		"  22/tcp ssh, OpenSSH 9.6p1 (Ubuntu Linux)",
 		"  8080/tcp http\n",
 		"  9999/tcp Dienst unbekannt",
@@ -85,6 +97,9 @@ func TestExport(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("export lacks %q\n%s", want, text)
 		}
+	}
+	if strings.Count(text, "  System:") != 1 {
+		t.Error("system line for a host without hints")
 	}
 	if strings.Contains(text, ": alt") {
 		t.Error("event older than 7 days listed")
