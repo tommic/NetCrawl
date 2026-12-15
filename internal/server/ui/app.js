@@ -103,16 +103,97 @@ function showVersion(v) {
   $("#version").textContent = v ? "Version " + v : "";
 }
 
-// crawlerVersion shows what a crawler runs; an outdated one updates itself
-// (installer with updater) or needs a rebuild/reinstall.
+// updateState says where an outdated crawler stands: "" (current or
+// unknown), "running" (updates itself, within the first hour), "stuck"
+// (still old after an hour), "manual" (no updater: reinstall) or
+// "offline" (updates once it is back).
+const UPDATE_STUCK_MS = 3600 * 1000;
+function updateState(c) {
+  if (!c.enabled || !c.outdated) return "";
+  if (!c.self_update) return "manual";
+  if (!crawlerOnline(c)) return "offline";
+  const since = c.outdated_since ? Date.now() - new Date(c.outdated_since).getTime() : 0;
+  return since >= UPDATE_STUCK_MS ? "stuck" : "running";
+}
+
+const updateLabel = { running: "wird aktualisiert", stuck: "Update hängt", manual: "neu installieren", offline: "veraltet" };
+
+// crawlerVersion shows what a crawler runs and, if outdated, its update state.
 function crawlerVersion(c) {
   if (!c.agent_version) return el("span", "–", "muted");
+  const state = updateState(c);
   if (!c.outdated) return el("span", c.agent_version, "mono");
   const span = el("span", undefined, "nowrap");
-  span.append(el("span", c.agent_version + " ", "mono"), el("span", "veraltet", "pill status-pending"));
-  span.title = `Der Server hat Version ${serverVersion}. Mit dem Installationsskript eingerichtete Crawler (ab 0.11) aktualisieren sich selbst ` +
-    "innerhalb weniger Minuten; ältere einmal neu installieren, Docker-Crawler mit „docker compose up -d --build“.";
+  span.append(el("span", c.agent_version + " ", "mono"),
+    el("span", updateLabel[state] || "veraltet", "pill " + (state === "running" ? "status-delivered" : state === "offline" || !state ? "status-pending" : "status-expired")));
+  span.title = `Der Server hat Version ${c.server_version || serverVersion}. Anleitung oben über der Tabelle.`;
   return span;
+}
+
+// updateSentence describes one outdated crawler in a sentence.
+function updateSentence(c) {
+  const v = c.server_version || serverVersion;
+  switch (updateState(c)) {
+    case "running": return `Crawler „${c.id}“ läuft noch mit ${c.agent_version} und aktualisiert sich gerade selbst auf ${v} – meist in wenigen Minuten, nichts zu tun.`;
+    case "stuck": return `Crawler „${c.id}“ läuft seit über einer Stunde noch mit ${c.agent_version}, der Server hat ${v}: Das automatische Update hat nicht geklappt.`;
+    case "manual": return `Crawler „${c.id}“ läuft mit ${c.agent_version} und hat noch keinen automatischen Updater (installiert vor 0.11) – einmal neu installieren, dann bleibt er künftig von selbst aktuell.`;
+    case "offline": return `Crawler „${c.id}“ läuft mit ${c.agent_version} und ist offline; sobald er wieder online ist, aktualisiert er sich selbst auf ${v}.`;
+  }
+  return "";
+}
+
+// renderUpdateHints fills the overview banner and the instructions above
+// the crawler table.
+function renderUpdateHints(crawlers) {
+  const outdated = crawlers.filter((c) => updateState(c));
+  // Overview: only what needs attention or is happening right now.
+  const ov = $("#ov-update");
+  ov.replaceChildren();
+  const shown = outdated.filter((c) => updateState(c) !== "offline");
+  ov.hidden = !shown.length;
+  if (shown.length) {
+    const act = shown.some((c) => ["stuck", "manual"].includes(updateState(c)));
+    ov.className = "notice update-note" + (act ? "" : " info");
+    const p = el("p");
+    shown.forEach((c, i) => { if (i) p.appendChild(document.createElement("br")); p.append(updateSentence(c)); });
+    ov.appendChild(p);
+    if (act) {
+      const b = el("button", "Anleitung anzeigen", "ghost small");
+      b.type = "button";
+      b.addEventListener("click", () => selectTab("networks"));
+      ov.appendChild(b);
+    }
+  }
+
+  // Networks & crawlers: what to do, per crawler.
+  const box = $("#crawler-update");
+  box.replaceChildren();
+  box.hidden = !outdated.length;
+  if (!outdated.length) return;
+  const act = outdated.some((c) => ["stuck", "manual"].includes(updateState(c)));
+  box.className = "notice" + (act ? "" : " info");
+  for (const c of outdated) {
+    const state = updateState(c);
+    box.appendChild(el("p", updateSentence(c), "strong"));
+    if (state !== "stuck" && state !== "manual") continue;
+    const ol = el("ol", undefined, "update-steps");
+    const step = (text, cmd) => {
+      const li = el("li", text);
+      if (cmd) li.appendChild(el("pre", cmd));
+      ol.appendChild(li);
+    };
+    if (state === "manual") {
+      step(`Unten bei „${c.id}“ auf „Installationsbefehl“ klicken und den Befehl auf dem Crawler-Rechner ausführen. Er installiert die aktuelle Version samt Updater (die Freigabe bleibt gleich).`);
+      step("Docker-Crawler stattdessen im Verzeichnis des Crawlers neu bauen:", "docker compose up -d --build");
+    } else {
+      step("Auf dem Crawler-Rechner das Update von Hand anstoßen und das Ergebnis ansehen:",
+        "sudo systemctl start netcrawl-agent-update\njournalctl -u netcrawl-agent-update -n 30 --no-pager");
+      step("Steht dort „auto_update is off“: in /etc/netcrawl-agent/agent.json \"auto_update\": false entfernen oder auf true setzen, dann den Befehl oben wiederholen.");
+      step("Läuft der Crawler in Docker, aktualisiert er sich nicht selbst – im Verzeichnis des Crawlers:", "docker compose up -d --build");
+      step(`Klappt nichts davon: mit „Installationsbefehl“ neu installieren. Nach dem Update meldet NetCrawl „Crawler ${c.id} ist jetzt auf Version …“.`);
+    }
+    box.appendChild(ol);
+  }
 }
 
 async function showApp(username) {
@@ -157,11 +238,11 @@ async function refresh() {
     await updateBadge();
     renderLastDiscovery();
     switch (currentTab) {
-      case "overview": return renderOverview(crawlers);
+      case "overview": renderUpdateHints(crawlers); return renderOverview(crawlers);
       case "events": return renderEvents();
       case "hosts": return renderHosts();
       case "services": return renderServices();
-      case "networks": renderCrawlers(crawlers); await renderNetworks(); return renderPublicURL();
+      case "networks": renderCrawlers(crawlers); renderUpdateHints(crawlers); await renderNetworks(); return renderPublicURL();
       case "admin": await renderExportTokens(); await renderCategoryRules(); await renderJobs(); return renderAudit();
       case "settings": return renderNotify(false);
       case "device": return renderDevice();

@@ -126,6 +126,7 @@ func (s *Server) Tick(ctx context.Context) error {
 			_ = s.st.Audit(ctx, scheduledActor, "scheduler.error", map[string]any{"network_id": n.ID, "error": err.Error()})
 		}
 	}
+	s.checkCrawlerVersions(ctx, now)
 	return nil
 }
 

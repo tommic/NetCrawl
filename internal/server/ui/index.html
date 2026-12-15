@@ -55,6 +55,7 @@
     </div>
 
     <div class="panel" data-panel="overview">
+      <div id="ov-update" hidden></div>
       <div class="kpis">
         <button class="kpi kpi-blue" data-goto="hosts"><span class="kpi-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span><span><span id="kpi-online" class="kpi-num">–</span><span class="kpi-label">Hosts online</span></span></button>
         <button class="kpi kpi-violet" data-goto="events"><span class="kpi-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><span id="kpi-new" class="kpi-num">–</span><span class="kpi-label">Neue Hosts (24 h)</span></span></button>
@@ -258,6 +259,7 @@
       </div>
       <div class="card">
         <h2>Crawler</h2>
+        <div id="crawler-update" hidden></div>
         <table>
           <thead><tr><th>ID</th><th>Status</th><th>Version</th><th>Freigabe (Allowlist)</th><th>Max. Hosts</th><th>Zuletzt gesehen</th><th></th></tr></thead>
           <tbody id="crawlers"></tbody>
