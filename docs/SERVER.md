@@ -177,6 +177,7 @@ Nach einem Server-Update ziehen die Crawler von allein nach:
 - Zusätzlich prüft ein Timer alle 6 Stunden. Logs: `journalctl -u netcrawl-agent-update`.
 - Abschalten: `"auto_update": false` in `/etc/netcrawl-agent/agent.json` (Crawler und Updater halten sich daran).
 - In der Oberfläche steht pro Crawler die Version, ein veralteter ist markiert.
+- **Anzeige in der Weboberfläche:** Solange ein Crawler eine andere Version als der Server hat, steht auf der Übersicht ein Hinweis und unter „Netze & Crawler“ eine Anleitung passend zum Crawler. Die Versionsspalte zeigt „wird aktualisiert“ (erste Stunde), „Update hängt“ oder „neu installieren“ (ohne Updater). Fragt ein Crawler eine Stunde nach seiner ersten Abfrage mit alter Version immer noch so an, gibt es das Ereignis **„Crawler … läuft seit über 1 Std. noch mit Version …“** (Warnung, wird wie andere Warnungen gemeldet), und nach dem Update „Crawler … ist jetzt auf Version …“. Offline-Crawler werden nicht gewarnt.
 - **Crawler, die vor Version 0.11.0 installiert wurden, haben noch keinen Updater:** einmal mit einem neuen Installationsbefehl neu installieren. Docker-Crawler aktualisiert `docker compose up -d --build`.
 
 - `-k --pinnedpubkey`: curl prüft statt einer CA exakt den Schlüssel des Servers. Ein anderer Server (z. B. ein Angreifer im Netz) wird abgewiesen, bevor Daten fließen.

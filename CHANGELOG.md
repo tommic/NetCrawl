@@ -9,6 +9,18 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.19.0 – 2026-12-15
+
+- Crawler-Updates sichtbar: Hinweis auf der Übersicht, solange ein Crawler eine andere Version als der Server hat
+  („aktualisiert sich gerade selbst“ bzw. „Update hat nicht geklappt“ mit Knopf zur Anleitung).
+- Unter „Netze & Crawler“ eine Anleitung je Crawler statt Tooltip: Update von Hand anstoßen und Log ansehen,
+  `auto_update`, Docker (`docker compose up -d --build`), Neuinstallation für Crawler ohne Updater (vor 0.11).
+  Versionsspalte: „wird aktualisiert“, „Update hängt“, „neu installieren“.
+- Ereignis „Crawler … läuft seit über 1 Std. noch mit Version …“ (Warnung, auch an Discord), wenn ein Crawler eine
+  Stunde nach der ersten Abfrage mit alter Version immer noch so anfragt; nach dem Update „Crawler … ist jetzt auf
+  Version …“ (Info). Offline-Crawler werden nicht gewarnt.
+- API: `outdated_since`, `self_update`, `server_version` je Crawler. Keine Migration, kein Crawler-Update nötig.
+
 ## 0.18.0 – 2026-12-15
 
 - Eigene Kategorie-Regeln: Stift ✎ neben jedem Dienst auf der Seite „Dienste“ ordnet die Software (Name enthält …),
