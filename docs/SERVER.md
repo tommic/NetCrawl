@@ -44,6 +44,10 @@ Beim Portscan erkennt der Crawler, welche Software hinter jedem offenen Port lä
 
 Die Diensterkennung hat einen eigenen Zeitplan pro Netz („Diensterkennung alle …“, Standard 24 Std.): Der Portscan kann z. B. stündlich laufen, Software und Versionen werden nur einmal am Tag ermittelt – das schont empfindliche Geräte und die Logs. Neue Geräte und „Portscan jetzt“ bekommen sie immer. Kontaktiert werden nur Ports, die der Portscan gerade offen gefunden hat. Ergebnis: Seite **Dienste** (Software mit Versionen und Geräten, Suche) und auf der Geräteseite. Abschalten auf dem Crawler: `"no_service_detection": true` in der `agent.json`.
 
+### Betriebssysteme
+
+Im Inventar zeigt die Spalte **System**, welches Betriebssystem auf einem Gerät vermutlich läuft, mit Filter-Chips je System. Es wird aus dem Hostnamen und den erkannten Diensten abgeleitet: SSH-Banner (Ubuntu, Debian 12, CentOS …), Windows-Dienste (RPC, IIS, RDP, Rechnernamen `DESKTOP-…`), Apple/iOS (Port 62078), pfSense/OPNsense und Geräte wie FRITZ!Box, Synology, QNAP, UniFi oder MikroTik. Maus über den Eintrag zeigt die Hinweise; „?“ heißt nur ein schwacher Hinweis (z. B. nur Samba). Eine echte OS-Erkennung (`nmap -O`) bräuchte Raw-Sockets und damit Root auf dem Crawler – darauf verzichtet NetCrawl bewusst. Ohne Diensterkennung gibt es meist nur Hinweise aus dem Hostnamen.
+
 ### Ports, die nur manchmal antworten
 
 Ein Port, der beim letzten Scan offen war und jetzt nicht antwortet, wird vom Crawler noch bis zu zweimal mit längerer Wartezeit nachgeprüft, bevor NetCrawl „Port … nicht mehr offen (nachgeprüft)“ meldet. Ausgelastete Webserver, Reverse-Proxys oder fail2ban, die kurz nicht antworten, lösen so kein ständiges „nicht mehr offen“ / „neu offen“ mehr aus. Ein Port, der die Verbindung aktiv ablehnt, gilt sofort als geschlossen.

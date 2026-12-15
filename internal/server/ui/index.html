@@ -118,11 +118,12 @@
           <h2>Hosts</h2>
           <select id="host-network"><option value="0">Alle Netze</option></select>
         </div>
+        <div id="host-chips" class="chips" role="group" aria-label="Betriebssystem"></div>
         <table>
-          <thead><tr><th>Netz</th><th>IP</th><th>Name</th><th>Status</th><th>Offene Ports</th><th>Zuerst gesehen</th><th>Zuletzt gesehen</th><th title="Wichtige Geräte werden schnell als „Kritisch“ gemeldet, wenn sie fehlen">Wichtig&nbsp;ⓘ</th></tr></thead>
+          <thead><tr><th>Netz</th><th>IP</th><th>Name</th><th title="Vermutet aus Hostname und erkannten Diensten – Maus darüber zeigt, woraus">System&nbsp;ⓘ</th><th>Status</th><th>Offene Ports</th><th>Zuerst gesehen</th><th>Zuletzt gesehen</th><th title="Wichtige Geräte werden schnell als „Kritisch“ gemeldet, wenn sie fehlen">Wichtig&nbsp;ⓘ</th></tr></thead>
           <tbody id="hosts"></tbody>
         </table>
-        <p class="hint">Gerät anklicken für Verlauf, Ports, Ereignisse und einen eigenen Namen. <span class="custom-name">Kursiv</span> = eigener Name (Maus darüber zeigt den gefundenen Hostnamen).<br><strong>Wichtig</strong> = Fehlt das Gerät, gibt es schnell eine <em>kritische</em> Meldung (Schwelle pro Netz einstellbar) – gedacht für Router, NAS, Server, Kameras.</p>
+        <p class="hint">Gerät anklicken für Verlauf, Ports, Ereignisse und einen eigenen Namen. <span class="custom-name">Kursiv</span> = eigener Name (Maus darüber zeigt den gefundenen Hostnamen).<br><strong>System</strong> = vermutetes Betriebssystem aus Hostname und erkannten Diensten (SSH-Banner, Windows-Dienste, Geräte wie FRITZ!Box oder Synology); „?“ = nur ein schwacher Hinweis. Eine echte Erkennung bräuchte Root-Rechte auf dem Crawler.<br><strong>Wichtig</strong> = Fehlt das Gerät, gibt es schnell eine <em>kritische</em> Meldung (Schwelle pro Netz einstellbar) – gedacht für Router, NAS, Server, Kameras.</p>
       </div>
     </div>
 

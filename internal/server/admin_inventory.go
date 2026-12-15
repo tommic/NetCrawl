@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"netcrawler/internal/inventory"
+	"netcrawler/internal/osguess"
 	"netcrawler/internal/ports"
 	"netcrawler/internal/servicecat"
 	"netcrawler/internal/store"
@@ -219,6 +220,18 @@ type HostView struct {
 	QuietPorts []int `json:"quiet_ports"`
 	// Absences: past stretches in which the host was not seen.
 	Absences []store.Absence `json:"absences"`
+	// OS is the operating system inferred from hostname and services
+	// (nil without any hint).
+	OS *OSView `json:"os,omitempty"`
+}
+
+// OSView is a host's inferred operating system.
+type OSView struct {
+	Family      string   `json:"family"`
+	FamilyLabel string   `json:"family_label"`
+	Name        string   `json:"name"`
+	Certain     bool     `json:"certain"`
+	Reasons     []string `json:"reasons"`
 }
 
 // PortView is an open port of a host.
@@ -271,6 +284,9 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 					Version: sv.Version, Extra: sv.Extra, Method: sv.Method, SeenAt: sv.SeenAt}
 			}
 			v.Ports = append(v.Ports, pv)
+		}
+		if g, ok := osguess.Of(h); ok {
+			v.OS = &OSView{Family: g.Family, FamilyLabel: osguess.Labels[g.Family], Name: g.Name, Certain: g.Certain, Reasons: g.Reasons}
 		}
 		out = append(out, v)
 	}

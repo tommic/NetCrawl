@@ -9,6 +9,16 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.17.0 – 2026-12-15
+
+- Vermutetes Betriebssystem je Gerät: abgeleitet aus Hostname und erkannten Diensten – SSH-Banner (Ubuntu, Debian
+  mit Version, CentOS …), Windows-Dienste (RPC, IIS, RDP, Standardnamen `DESKTOP-…`), Apple/iOS, BSD-Firewalls
+  (pfSense, OPNsense) und Geräte-Firmware (FRITZ!OS, Synology DSM, QNAP, UniFi, MikroTik). Keine echte
+  OS-Erkennung (die bräuchte Root auf dem Crawler), daher mit Begründung; „?“ = nur ein schwacher Hinweis.
+- Inventar: Spalte „System“ (Maus darüber zeigt, woraus) und Filter-Chips je Betriebssystem mit Anzahl;
+  Geräteseite: „Betriebssystem“ in den Stammdaten. KI-Export: Zeile „System: …“ je Gerät. API: `os` je Host.
+- Kein Crawler-Update und keine Migration nötig; die Vermutung wird beim Anzeigen berechnet.
+
 ## 0.16.0 – 2026-12-15
 
 - Weniger Fehlmeldungen bei Ports, die nur manchmal antworten (typisch HTTP/HTTPS auf ausgelasteten Servern):
