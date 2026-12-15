@@ -54,6 +54,12 @@ Ein Port, der beim letzten Scan offen war und jetzt nicht antwortet, wird vom Cr
 
 Wie lange der Scan auf jeden Port wartet, ist pro Netz einstellbar („Wartezeit pro Port“, 100–10.000 ms, Standard 500; CLI `--port-timeout 1500ms`). Ein höherer Wert macht den Portscan langsamer, weil Ports ohne Antwort länger abgewartet werden.
 
+### Eigene Kategorien und Regeln
+
+Die Seite **Dienste** gruppiert nach Kategorien (Web, Fernzugriff, Dateifreigabe …). Passt eine Zuordnung nicht, öffnet der Stift ✎ neben dem Dienst einen Dialog: Kategorie wählen (oder eine neue anlegen, z. B. „Backup“) und festlegen, wofür die Regel gilt – die **Software** (Name enthält …, z. B. überall „Restic“), den **Dienst** (Protokoll, z. B. `mqtt`) oder den **Port** (z. B. 8123, auch für nicht erkannte Dienste). Eigene Regeln gelten vor den eingebauten, untereinander Software vor Dienst vor Port. Übersicht, Löschen und eigene Kategorien: Administration → Kategorie-Regeln. Die Zuordnung gilt auch im KI-Export.
+
+Offene Ports ohne erkannten Dienst stehen ebenfalls auf der Seite „Dienste“ (Chip „Nicht erkannt“), mit einer Kategorie nach der Portnummer.
+
 ### Export für KI-Agenten
 
 Unter **Administration → Export für KI-Agenten** gibt es das ganze Inventar als Text: Netze, Geräte mit offenen Ports, Dienste und Versionen, eine Software-Übersicht und die Änderungen der letzten 7 Tage – kompakt für ein Sprachmodell. „Ansehen“/„Herunterladen“ funktionieren angemeldet im Browser.
@@ -171,6 +177,7 @@ Nach einem Server-Update ziehen die Crawler von allein nach:
 - Zusätzlich prüft ein Timer alle 6 Stunden. Logs: `journalctl -u netcrawl-agent-update`.
 - Abschalten: `"auto_update": false` in `/etc/netcrawl-agent/agent.json` (Crawler und Updater halten sich daran).
 - In der Oberfläche steht pro Crawler die Version, ein veralteter ist markiert.
+- **Anzeige in der Weboberfläche:** Solange ein Crawler eine andere Version als der Server hat, steht auf der Übersicht ein Hinweis und unter „Netze & Crawler“ eine Anleitung passend zum Crawler. Die Versionsspalte zeigt „wird aktualisiert“ (erste Stunde), „Update hängt“ oder „neu installieren“ (ohne Updater). Fragt ein Crawler eine Stunde nach seiner ersten Abfrage mit alter Version immer noch so an, gibt es das Ereignis **„Crawler … läuft seit über 1 Std. noch mit Version …“** (Warnung, wird wie andere Warnungen gemeldet), und nach dem Update „Crawler … ist jetzt auf Version …“. Offline-Crawler werden nicht gewarnt.
 - **Crawler, die vor Version 0.11.0 installiert wurden, haben noch keinen Updater:** einmal mit einem neuen Installationsbefehl neu installieren. Docker-Crawler aktualisiert `docker compose up -d --build`.
 
 - `-k --pinnedpubkey`: curl prüft statt einer CA exakt den Schlüssel des Servers. Ein anderer Server (z. B. ein Angreifer im Netz) wird abgewiesen, bevor Daten fließen.
@@ -250,6 +257,11 @@ Vor jedem Netzwerkzugriff prüft der Crawler: gültige Konfiguration inkl. `craw
 | `GET` | `/api/v1/admin/export-tokens` | Lese-Tokens (ohne Token-Wert) |
 | `POST` | `/api/v1/admin/export-tokens` | `{"name"}` → neuer Lese-Token (Wert nur in dieser Antwort) |
 | `DELETE` | `/api/v1/admin/export-tokens/{id}` | Lese-Token löschen |
+| `GET` | `/api/v1/admin/categories` | Kategorien (eingebaut + eigene, in Anzeigereihenfolge) und eigene Regeln |
+| `POST` | `/api/v1/admin/categories` | `{"label"}` → eigene Kategorie (ID `x-…`) |
+| `DELETE` | `/api/v1/admin/categories/{id}` | eigene Kategorie samt ihren Regeln löschen |
+| `POST` | `/api/v1/admin/category-rules` | `{"kind":"product\|service\|port","value","category"}` – Regel anlegen oder ersetzen (gleiche Art + Wert) |
+| `DELETE` | `/api/v1/admin/category-rules/{id}` | Regel löschen |
 | `GET` | `/api/v1/admin/network-options` | eingebaute Port-Auswahlen mit ihren Ports und die Standardwerte für neue Netze |
 | `POST` | `/api/v1/admin/hosts/name` | `{"network_id", "ip", "name"}` – eigener Name (max. 64 Zeichen, `""` entfernt ihn) |
 | `GET` | `/api/v1/admin/events?network_id=&ip=&baseline=1&limit=` | Ereignisse, neueste zuerst |

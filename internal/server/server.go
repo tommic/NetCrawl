@@ -71,6 +71,7 @@ type Server struct {
 	installDefaults InstallConfig
 	agents          *agentBinaries
 	notifier        *notifier
+	outdated        *outdatedTracker
 }
 
 // New returns a server backed by st.
@@ -86,6 +87,7 @@ func New(st store.Store, opts Options) *Server {
 		s.sessTTL = 12 * time.Hour
 	}
 	s.limiter = newLoginLimiter(s.now)
+	s.outdated = newOutdatedTracker()
 	s.events = opts.EventLog
 	s.install = opts.Install
 	s.installDefaults = opts.InstallDefaults
@@ -121,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerInventoryRoutes(mux)
 	s.registerInstallRoutes(mux)
 	s.registerExportRoutes(mux)
+	s.registerCategoryRoutes(mux)
 	s.registerNotifyRoutes(mux)
 	s.registerUI(mux)
 	return s.securityHeaders(mux)
@@ -223,7 +226,9 @@ func (s *Server) handleJobPoll(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	_ = s.st.TouchCrawler(ctx, crawlerID, now, protocol.AgentVersionFromUserAgent(r.UserAgent()))
+	agentVersion := protocol.AgentVersionFromUserAgent(r.UserAgent())
+	_ = s.st.TouchCrawler(ctx, crawlerID, now, agentVersion)
+	s.outdated.seen(crawlerID, agentVersion, now)
 	w.Header().Set(protocol.HeaderServerVersion, version.Version)
 	_ = s.st.PurgeNonces(ctx, now.Add(-2*protocol.MaxClockSkew))
 

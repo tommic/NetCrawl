@@ -341,6 +341,20 @@ type Store interface {
 	UseExportToken(ctx context.Context, tokenHash []byte, now time.Time) (ExportToken, error)
 	DeleteExportToken(ctx context.Context, id int64) error
 
+	// ListCustomCategories returns the service categories created by
+	// administrators, oldest first. CreateCustomCategory fails with
+	// ErrExists if the ID or label is taken. DeleteCustomCategory also
+	// deletes the rules that assign to it (ErrNotFound if unknown).
+	ListCustomCategories(ctx context.Context) ([]CustomCategory, error)
+	CreateCustomCategory(ctx context.Context, c CustomCategory) error
+	DeleteCustomCategory(ctx context.Context, id string) error
+	// ListCategoryRules returns all category rules, oldest first.
+	// PutCategoryRule stores a rule; one with the same kind and value is
+	// replaced (keeping its ID). DeleteCategoryRule: ErrNotFound if unknown.
+	ListCategoryRules(ctx context.Context) ([]CategoryRule, error)
+	PutCategoryRule(ctx context.Context, r CategoryRule) (int64, error)
+	DeleteCategoryRule(ctx context.Context, id int64) error
+
 	// CreateEnrollment stores a one-time code and invalidates earlier
 	// unused codes of the crawler. ErrNotFound if the crawler is unknown.
 	CreateEnrollment(ctx context.Context, e Enrollment) error
@@ -427,4 +441,30 @@ func MarshalDetails(details any) json.RawMessage {
 		return json.RawMessage("null")
 	}
 	return b
+}
+
+// CustomCategory is a service category created by an administrator, in
+// addition to the built-in ones (web, remote access, …).
+type CustomCategory struct {
+	ID        string
+	Label     string
+	CreatedAt time.Time
+}
+
+// Category rule kinds: what a rule matches.
+const (
+	RuleKindProduct = "product" // software name contains Value (case-insensitive)
+	RuleKindService = "service" // protocol name equals Value ("http", "mqtt")
+	RuleKindPort    = "port"    // port number equals Value
+)
+
+// CategoryRule assigns matching services to Category. Rules of the
+// administrators apply before the built-in assignment.
+type CategoryRule struct {
+	ID        int64
+	Kind      string
+	Value     string
+	Category  string
+	CreatedBy string
+	CreatedAt time.Time
 }

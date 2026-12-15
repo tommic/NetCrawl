@@ -9,6 +9,30 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.19.0 – 2026-12-15
+
+- Crawler-Updates sichtbar: Hinweis auf der Übersicht, solange ein Crawler eine andere Version als der Server hat
+  („aktualisiert sich gerade selbst“ bzw. „Update hat nicht geklappt“ mit Knopf zur Anleitung).
+- Unter „Netze & Crawler“ eine Anleitung je Crawler statt Tooltip: Update von Hand anstoßen und Log ansehen,
+  `auto_update`, Docker (`docker compose up -d --build`), Neuinstallation für Crawler ohne Updater (vor 0.11).
+  Versionsspalte: „wird aktualisiert“, „Update hängt“, „neu installieren“.
+- Ereignis „Crawler … läuft seit über 1 Std. noch mit Version …“ (Warnung, auch an Discord), wenn ein Crawler eine
+  Stunde nach der ersten Abfrage mit alter Version immer noch so anfragt; nach dem Update „Crawler … ist jetzt auf
+  Version …“ (Info). Offline-Crawler werden nicht gewarnt.
+- API: `outdated_since`, `self_update`, `server_version` je Crawler. Keine Migration, kein Crawler-Update nötig.
+
+## 0.18.0 – 2026-12-15
+
+- Eigene Kategorie-Regeln: Stift ✎ neben jedem Dienst auf der Seite „Dienste“ ordnet die Software (Name enthält …),
+  den Dienst (Protokoll) oder den Port einer Kategorie zu. Eigene Regeln gelten vor den eingebauten (Software vor
+  Dienst vor Port), auch im KI-Export.
+- Eigene Kategorien (z. B. „Backup“, „Kameras“) direkt im Dialog oder unter Administration → Kategorie-Regeln;
+  dort auch alle Regeln mit Löschen. Eine gelöschte Kategorie nimmt ihre Regeln mit.
+- Nicht erkannte Ports auf der Seite „Dienste“: offene Ports ohne erkannten Dienst erscheinen mit einer Kategorie nach
+  der Portnummer und einem eigenen Chip „Nicht erkannt“. API: `category` je Port.
+- Migration 0015 (neue Tabellen `service_categories`, `category_rules`). API: `/api/v1/admin/categories`,
+  `/api/v1/admin/category-rules`.
+
 ## 0.17.0 – 2026-12-15
 
 - Vermutetes Betriebssystem je Gerät: abgeleitet aus Hostname und erkannten Diensten – SSH-Banner (Ubuntu, Debian

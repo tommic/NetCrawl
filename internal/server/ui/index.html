@@ -55,6 +55,7 @@
     </div>
 
     <div class="panel" data-panel="overview">
+      <div id="ov-update" hidden></div>
       <div class="kpis">
         <button class="kpi kpi-blue" data-goto="hosts"><span class="kpi-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span><span><span id="kpi-online" class="kpi-num">–</span><span class="kpi-label">Hosts online</span></span></button>
         <button class="kpi kpi-violet" data-goto="events"><span class="kpi-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><span id="kpi-new" class="kpi-num">–</span><span class="kpi-label">Neue Hosts (24 h)</span></span></button>
@@ -144,8 +145,9 @@
           </div>
         </div>
         <div id="svc-chips" class="chips" role="group" aria-label="Kategorie"></div>
+        <p id="svc-msg" hidden></p>
         <div id="svc-groups"></div>
-        <p class="hint">Erkannt beim Portscan: mit <code>nmap -sV</code>, wenn nmap auf dem Crawler installiert ist, sonst über Banner, HTTP-Header und TLS. Ändert sich Software oder Version, gibt es eine Meldung. Software mit Pfeil (▸) läuft mehrfach – anklicken klappt alle Vorkommen auf.</p>
+        <p class="hint">Erkannt beim Portscan: mit <code>nmap -sV</code>, wenn nmap auf dem Crawler installiert ist, sonst über Banner, HTTP-Header und TLS. Ändert sich Software oder Version, gibt es eine Meldung. Software mit Pfeil (▸) läuft mehrfach – anklicken klappt alle Vorkommen auf. Stift ✎ = Kategorie ändern (eigene Regel). <em>Nicht erkannt</em> = Port offen, Dienst (noch) unbekannt; die Kategorie ist dann nach der Portnummer geschätzt.</p>
       </div>
     </div>
 
@@ -257,6 +259,7 @@
       </div>
       <div class="card">
         <h2>Crawler</h2>
+        <div id="crawler-update" hidden></div>
         <table>
           <thead><tr><th>ID</th><th>Status</th><th>Version</th><th>Freigabe (Allowlist)</th><th>Max. Hosts</th><th>Zuletzt gesehen</th><th></th></tr></thead>
           <tbody id="crawlers"></tbody>
@@ -325,6 +328,24 @@
         <p id="export-token-msg" hidden></p>
       </div>
       <div class="card">
+        <h2>Kategorie-Regeln</h2>
+        <p class="hint">Eigene Zuordnungen für die Seite „Dienste“ und den KI-Export. Sie gelten vor den eingebauten Regeln – Software vor Dienst vor Port. Anlegen am einfachsten mit dem Stift ✎ neben einem Dienst.</p>
+        <table>
+          <thead><tr><th>Art</th><th>Wert</th><th>Kategorie</th><th>Angelegt</th><th></th></tr></thead>
+          <tbody id="cat-rules"></tbody>
+        </table>
+        <h3>Eigene Kategorien</h3>
+        <table>
+          <thead><tr><th>Name</th><th>Regeln</th><th></th></tr></thead>
+          <tbody id="cat-own"></tbody>
+        </table>
+        <form id="cat-create-form" class="row">
+          <label>Neue Kategorie <input name="label" maxlength="40" placeholder="z. B. Backup" required></label>
+          <button type="submit">Anlegen</button>
+        </form>
+        <p id="cat-admin-msg" hidden></p>
+      </div>
+      <div class="card">
         <h2>Einzelnen Job anlegen</h2>
         <form id="job-form" class="row">
           <label>Crawler <select name="crawler_id" class="crawler-select" required></select></label>
@@ -390,6 +411,21 @@
     
   </section>
 </main>
+<dialog id="cat-dialog" class="modal" aria-labelledby="cat-title">
+  <h3 id="cat-title">Kategorie ändern</h3>
+  <form id="cat-form">
+    <label>Kategorie <select name="category"></select></label>
+    <label id="cat-new" hidden>Name der neuen Kategorie <input name="label" maxlength="40" placeholder="z. B. Backup"></label>
+    <p class="help">Gilt für:</p>
+    <div id="cat-scopes" class="quiet-hosts"></div>
+    <p class="help">Eigene Regeln gelten vor den eingebauten und auch im KI-Export. Alle Regeln: Administration → Kategorie-Regeln.</p>
+    <p id="cat-msg" class="hint" hidden></p>
+    <div class="row">
+      <button type="submit">Speichern</button>
+      <button type="button" id="cat-cancel" class="ghost">Abbrechen</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="quiet-dialog" class="modal" aria-labelledby="quiet-title">
   <h3 id="quiet-title">Reporting deaktivieren</h3>
   <div id="quiet-body"></div>

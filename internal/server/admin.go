@@ -190,11 +190,48 @@ type CrawlerView struct {
 	// Outdated: another version than the server's.
 	AgentVersion string `json:"agent_version"`
 	Outdated     bool   `json:"outdated"`
+	// OutdatedSince: first poll with the outdated version since the
+	// server started (nil if unknown); SelfUpdate: the crawler's version
+	// has the automatic updater (installed by the script since 0.11.0).
+	OutdatedSince *time.Time `json:"outdated_since,omitempty"`
+	SelfUpdate    bool       `json:"self_update"`
+	ServerVersion string     `json:"server_version"`
 }
 
 func crawlerView(c store.Crawler) CrawlerView {
-	return CrawlerView{c.ID, c.Allow, c.MaxHosts, c.Enabled, c.CreatedAt, c.LastSeenAt, c.ReinstallRequired,
-		c.AgentVersion, c.AgentVersion != "" && c.AgentVersion != version.Version}
+	return CrawlerView{ID: c.ID, Allow: c.Allow, MaxHosts: c.MaxHosts, Enabled: c.Enabled, CreatedAt: c.CreatedAt,
+		LastSeenAt: c.LastSeenAt, ReinstallRequired: c.ReinstallRequired, AgentVersion: c.AgentVersion,
+		Outdated:      c.AgentVersion != "" && c.AgentVersion != version.Version,
+		SelfUpdate:    c.AgentVersion != "" && !versionBefore(c.AgentVersion, firstSelfUpdateVersion),
+		ServerVersion: version.Version}
+}
+
+// firstSelfUpdateVersion is the first agent version installed with the
+// updater.
+const firstSelfUpdateVersion = "0.11.0"
+
+// versionBefore compares "MAJOR.MINOR.PATCH" numerically; anything after
+// the numbers ("-dev", "+build") is ignored. Unparsable parts count as 0.
+func versionBefore(a, b string) bool {
+	pa, pb := versionParts(a), versionParts(b)
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] < pb[i]
+		}
+	}
+	return false
+}
+
+func versionParts(v string) [3]int {
+	var out [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	for i, p := range strings.SplitN(v, ".", 3) {
+		out[i], _ = strconv.Atoi(p)
+	}
+	return out
 }
 
 func (s *Server) handleListCrawlers(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +242,11 @@ func (s *Server) handleListCrawlers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]CrawlerView, 0, len(list))
 	for _, c := range list {
-		out = append(out, crawlerView(c))
+		v := crawlerView(c)
+		if v.Outdated {
+			v.OutdatedSince = s.outdated.since(c.ID, c.AgentVersion)
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

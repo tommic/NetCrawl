@@ -14,7 +14,6 @@ import (
 	"netcrawler/internal/inventory"
 	"netcrawler/internal/osguess"
 	"netcrawler/internal/ports"
-	"netcrawler/internal/servicecat"
 	"netcrawler/internal/store"
 )
 
@@ -240,6 +239,10 @@ type PortView struct {
 	FirstSeen time.Time    `json:"first_seen"`
 	LastSeen  time.Time    `json:"last_seen"`
 	Service   *ServiceView `json:"service,omitempty"`
+	// Category is the service's category, or a guess from the port number
+	// while no service is identified.
+	Category      string `json:"category"`
+	CategoryLabel string `json:"category_label"`
 }
 
 // ServiceView is the identified service on a port.
@@ -263,6 +266,11 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	cats, err := loadCategories(r.Context(), s.st)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
 	out := make([]HostView, 0, len(hosts))
 	for _, h := range hosts {
 		v := HostView{
@@ -277,10 +285,11 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 			v.Absences = []store.Absence{}
 		}
 		for _, p := range h.Ports {
-			pv := PortView{Port: p.Port, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen}
-			if sv := p.Service; sv.Name != "" {
-				cat := servicecat.Of(sv.Name, sv.Product, p.Port)
-				pv.Service = &ServiceView{Category: cat, CategoryLabel: servicecat.Labels[cat], Name: sv.Name, Product: sv.Product,
+			sv := p.Service
+			cat := cats.Of(sv.Name, sv.Product, p.Port)
+			pv := PortView{Port: p.Port, FirstSeen: p.FirstSeen, LastSeen: p.LastSeen, Category: cat, CategoryLabel: cats.Label(cat)}
+			if sv.Name != "" {
+				pv.Service = &ServiceView{Category: cat, CategoryLabel: cats.Label(cat), Name: sv.Name, Product: sv.Product,
 					Version: sv.Version, Extra: sv.Extra, Method: sv.Method, SeenAt: sv.SeenAt}
 			}
 			v.Ports = append(v.Ports, pv)

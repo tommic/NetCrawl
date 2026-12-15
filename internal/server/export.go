@@ -13,7 +13,6 @@ import (
 	"netcrawler/internal/osguess"
 	"netcrawler/internal/protocol"
 	"netcrawler/internal/result"
-	"netcrawler/internal/servicecat"
 	"netcrawler/internal/store"
 	"netcrawler/internal/version"
 )
@@ -185,6 +184,10 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 	for _, h := range hosts {
 		byNet[h.NetworkID] = append(byNet[h.NetworkID], h)
 	}
+	cats, err := loadCategories(ctx, st)
+	if err != nil {
+		return "", err
+	}
 
 	var b strings.Builder
 	stamp := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") }
@@ -288,7 +291,7 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 						if sv.Extra != "" {
 							desc += " (" + sv.Extra + ")"
 						}
-						key := swKey{servicecat.Of(sv.Name, sv.Product, p.Port), sv.Name, sv.Product, sv.Version}
+						key := swKey{cats.Of(sv.Name, sv.Product, p.Port), sv.Name, sv.Product, sv.Version}
 						software[key] = append(software[key], h.IP+":"+strconv.Itoa(p.Port))
 					}
 					if desc == "" {
@@ -309,7 +312,7 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 		keys = append(keys, k)
 	}
 	rank := map[string]int{}
-	for i, c := range servicecat.Order {
+	for i, c := range cats.Order() {
 		rank[c] = i
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -331,7 +334,7 @@ func BuildExport(ctx context.Context, st store.Store, opt ExportOptions, now tim
 	lastCat := ""
 	for _, k := range keys {
 		if k.cat != lastCat {
-			fmt.Fprintf(&b, "### %s\n", servicecat.Labels[k.cat])
+			fmt.Fprintf(&b, "### %s\n", cats.Label(k.cat))
 			lastCat = k.cat
 		}
 		label := k.product

@@ -237,6 +237,8 @@ details.svc-group > table th:first-child, details.svc-group > table td:first-chi
 tr.svc-parent td { font-weight: 500; }
 tr.svc-child td { background: var(--field); }
 tr.svc-child td:first-child { border-left: 2px solid var(--line-strong); }
+.unrecognized { font-style: italic; }
+.chip-unknown { border-style: dashed; }
 .pill.cat { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--hover); color: var(--fg-soft); }
 .unsaved span { flex: 1 1 200px; color: var(--fg); }
 .unsaved button.small { margin: 0; }
@@ -352,3 +354,11 @@ a.device-link:hover { color: var(--link); border-bottom-color: var(--link); }
 td.nowrap { white-space: nowrap; }
 .ev-list + button { margin-top: 10px; }
 @media (max-width: 560px) { .tl-tick:nth-child(even):not(:last-child) { display: none; } }
+
+/* Crawler update hints. */
+.notice.info { background: var(--k-blue); border-color: var(--k-blue-line); }
+.update-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.update-note p { margin: 0; flex: 1 1 320px; }
+.update-steps { margin: 6px 0 0; padding-left: 20px; }
+.update-steps li { margin: 6px 0; }
+.update-steps pre { margin: 6px 0 0; padding: 8px 10px; white-space: pre-wrap; word-break: break-all; }

@@ -103,16 +103,97 @@ function showVersion(v) {
   $("#version").textContent = v ? "Version " + v : "";
 }
 
-// crawlerVersion shows what a crawler runs; an outdated one updates itself
-// (installer with updater) or needs a rebuild/reinstall.
+// updateState says where an outdated crawler stands: "" (current or
+// unknown), "running" (updates itself, within the first hour), "stuck"
+// (still old after an hour), "manual" (no updater: reinstall) or
+// "offline" (updates once it is back).
+const UPDATE_STUCK_MS = 3600 * 1000;
+function updateState(c) {
+  if (!c.enabled || !c.outdated) return "";
+  if (!c.self_update) return "manual";
+  if (!crawlerOnline(c)) return "offline";
+  const since = c.outdated_since ? Date.now() - new Date(c.outdated_since).getTime() : 0;
+  return since >= UPDATE_STUCK_MS ? "stuck" : "running";
+}
+
+const updateLabel = { running: "wird aktualisiert", stuck: "Update hängt", manual: "neu installieren", offline: "veraltet" };
+
+// crawlerVersion shows what a crawler runs and, if outdated, its update state.
 function crawlerVersion(c) {
   if (!c.agent_version) return el("span", "–", "muted");
+  const state = updateState(c);
   if (!c.outdated) return el("span", c.agent_version, "mono");
   const span = el("span", undefined, "nowrap");
-  span.append(el("span", c.agent_version + " ", "mono"), el("span", "veraltet", "pill status-pending"));
-  span.title = `Der Server hat Version ${serverVersion}. Mit dem Installationsskript eingerichtete Crawler (ab 0.11) aktualisieren sich selbst ` +
-    "innerhalb weniger Minuten; ältere einmal neu installieren, Docker-Crawler mit „docker compose up -d --build“.";
+  span.append(el("span", c.agent_version + " ", "mono"),
+    el("span", updateLabel[state] || "veraltet", "pill " + (state === "running" ? "status-delivered" : state === "offline" || !state ? "status-pending" : "status-expired")));
+  span.title = `Der Server hat Version ${c.server_version || serverVersion}. Anleitung oben über der Tabelle.`;
   return span;
+}
+
+// updateSentence describes one outdated crawler in a sentence.
+function updateSentence(c) {
+  const v = c.server_version || serverVersion;
+  switch (updateState(c)) {
+    case "running": return `Crawler „${c.id}“ läuft noch mit ${c.agent_version} und aktualisiert sich gerade selbst auf ${v} – meist in wenigen Minuten, nichts zu tun.`;
+    case "stuck": return `Crawler „${c.id}“ läuft seit über einer Stunde noch mit ${c.agent_version}, der Server hat ${v}: Das automatische Update hat nicht geklappt.`;
+    case "manual": return `Crawler „${c.id}“ läuft mit ${c.agent_version} und hat noch keinen automatischen Updater (installiert vor 0.11) – einmal neu installieren, dann bleibt er künftig von selbst aktuell.`;
+    case "offline": return `Crawler „${c.id}“ läuft mit ${c.agent_version} und ist offline; sobald er wieder online ist, aktualisiert er sich selbst auf ${v}.`;
+  }
+  return "";
+}
+
+// renderUpdateHints fills the overview banner and the instructions above
+// the crawler table.
+function renderUpdateHints(crawlers) {
+  const outdated = crawlers.filter((c) => updateState(c));
+  // Overview: only what needs attention or is happening right now.
+  const ov = $("#ov-update");
+  ov.replaceChildren();
+  const shown = outdated.filter((c) => updateState(c) !== "offline");
+  ov.hidden = !shown.length;
+  if (shown.length) {
+    const act = shown.some((c) => ["stuck", "manual"].includes(updateState(c)));
+    ov.className = "notice update-note" + (act ? "" : " info");
+    const p = el("p");
+    shown.forEach((c, i) => { if (i) p.appendChild(document.createElement("br")); p.append(updateSentence(c)); });
+    ov.appendChild(p);
+    if (act) {
+      const b = el("button", "Anleitung anzeigen", "ghost small");
+      b.type = "button";
+      b.addEventListener("click", () => selectTab("networks"));
+      ov.appendChild(b);
+    }
+  }
+
+  // Networks & crawlers: what to do, per crawler.
+  const box = $("#crawler-update");
+  box.replaceChildren();
+  box.hidden = !outdated.length;
+  if (!outdated.length) return;
+  const act = outdated.some((c) => ["stuck", "manual"].includes(updateState(c)));
+  box.className = "notice" + (act ? "" : " info");
+  for (const c of outdated) {
+    const state = updateState(c);
+    box.appendChild(el("p", updateSentence(c), "strong"));
+    if (state !== "stuck" && state !== "manual") continue;
+    const ol = el("ol", undefined, "update-steps");
+    const step = (text, cmd) => {
+      const li = el("li", text);
+      if (cmd) li.appendChild(el("pre", cmd));
+      ol.appendChild(li);
+    };
+    if (state === "manual") {
+      step(`Unten bei „${c.id}“ auf „Installationsbefehl“ klicken und den Befehl auf dem Crawler-Rechner ausführen. Er installiert die aktuelle Version samt Updater (die Freigabe bleibt gleich).`);
+      step("Docker-Crawler stattdessen im Verzeichnis des Crawlers neu bauen:", "docker compose up -d --build");
+    } else {
+      step("Auf dem Crawler-Rechner das Update von Hand anstoßen und das Ergebnis ansehen:",
+        "sudo systemctl start netcrawl-agent-update\njournalctl -u netcrawl-agent-update -n 30 --no-pager");
+      step("Steht dort „auto_update is off“: in /etc/netcrawl-agent/agent.json \"auto_update\": false entfernen oder auf true setzen, dann den Befehl oben wiederholen.");
+      step("Läuft der Crawler in Docker, aktualisiert er sich nicht selbst – im Verzeichnis des Crawlers:", "docker compose up -d --build");
+      step(`Klappt nichts davon: mit „Installationsbefehl“ neu installieren. Nach dem Update meldet NetCrawl „Crawler ${c.id} ist jetzt auf Version …“.`);
+    }
+    box.appendChild(ol);
+  }
 }
 
 async function showApp(username) {
@@ -157,12 +238,12 @@ async function refresh() {
     await updateBadge();
     renderLastDiscovery();
     switch (currentTab) {
-      case "overview": return renderOverview(crawlers);
+      case "overview": renderUpdateHints(crawlers); return renderOverview(crawlers);
       case "events": return renderEvents();
       case "hosts": return renderHosts();
       case "services": return renderServices();
-      case "networks": renderCrawlers(crawlers); await renderNetworks(); return renderPublicURL();
-      case "admin": await renderExportTokens(); await renderJobs(); return renderAudit();
+      case "networks": renderCrawlers(crawlers); renderUpdateHints(crawlers); await renderNetworks(); return renderPublicURL();
+      case "admin": await renderExportTokens(); await renderCategoryRules(); await renderJobs(); return renderAudit();
       case "settings": return renderNotify(false);
       case "device": return renderDevice();
     }
@@ -1081,21 +1162,28 @@ const svcOpen = new Set(); // expanded software rows (category view)
 
 // Category display order (the server assigns categories and labels).
 const svcOrder = ["web", "remote", "files", "database", "mail", "network", "media", "printer", "other"];
-const catRank = (c) => { const i = svcOrder.indexOf(c); return i < 0 ? svcOrder.length : i; };
+// Own categories (not in the list) come before "Sonstiges".
+const catRank = (c) => { const i = svcOrder.indexOf(c); return i < 0 ? svcOrder.length - 1.5 : i; };
 
 async function renderServices() {
   const hosts = await api("GET", `/api/v1/admin/hosts?network_id=${$("#svc-network").value}`);
   serviceRows = [];
   for (const h of hosts) {
     for (const p of h.ports) {
-      if (p.service) serviceRows.push({ h, port: p.port, sv: p.service });
+      // Open ports without an identified service are listed too, under the
+      // category their port number suggests.
+      const sv = p.service || { name: "", product: "", version: "", extra: "", category: p.category, category_label: p.category_label, unknown: true };
+      serviceRows.push({ h, port: p.port, sv });
     }
   }
   renderServiceTables();
 }
 
 function hostKey(h) { return h.network_id + "/" + h.ip; }
-function softwareKey(sv) { return sv.category + "\0" + (sv.product || "") + "\0" + sv.name; }
+function softwareKey(sv) { return sv.category + "\0" + (sv.unknown ? "\u0001" : sv.product || "") + "\0" + sv.name; }
+// softwareName: product, "unbekannte Software" (protocol known) or "nicht erkannt".
+function softwareName(sv) { return sv.unknown ? "nicht erkannt" : sv.product || "unbekannte Software"; }
+const UNKNOWN = "unknown"; // pseudo category for the "nicht erkannt" chip
 const ipCompare = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 function renderServiceTables() {
@@ -1110,7 +1198,7 @@ function renderServiceTables() {
     counts.set(r.sv.category, (counts.get(r.sv.category) || 0) + 1);
     labels.set(r.sv.category, r.sv.category_label);
   }
-  if (svcCategory && !counts.has(svcCategory)) svcCategory = "";
+  if (svcCategory && svcCategory !== UNKNOWN && !counts.has(svcCategory)) svcCategory = "";
   const chips = $("#svc-chips");
   chips.replaceChildren();
   const chip = (cat, text) => {
@@ -1120,10 +1208,14 @@ function renderServiceTables() {
     b.addEventListener("click", () => { svcCategory = cat; renderServiceTables(); });
     chips.appendChild(b);
   };
+  const unknown = matching.filter((r) => r.sv.unknown).length;
+  if (svcCategory === UNKNOWN && !unknown) svcCategory = "";
   chip("", `Alle ${matching.length}`);
   for (const c of [...counts.keys()].sort((a, b) => catRank(a) - catRank(b))) chip(c, `${labels.get(c)} ${counts.get(c)}`);
+  if (unknown) chip(UNKNOWN, `Nicht erkannt ${unknown}`);
+  if (unknown) chips.lastChild.classList.add("chip-unknown");
 
-  const rows = matching.filter((r) => !svcCategory || r.sv.category === svcCategory);
+  const rows = matching.filter((r) => !svcCategory || (svcCategory === UNKNOWN ? r.sv.unknown : r.sv.category === svcCategory));
   const box = $("#svc-groups");
   box.replaceChildren();
   if (!rows.length) {
@@ -1173,15 +1265,15 @@ function renderServicesByCategory(box, rows) {
   const versionOrder = (a, b) => (a.sv.version || "").localeCompare(b.sv.version || "", undefined, { numeric: true });
   for (const cat of [...cats.keys()].sort((a, b) => catRank(a) - catRank(b))) {
     const c = cats.get(cat);
-    const list = [...c.software.entries()].sort(([, a], [, b]) =>
+    const list = [...c.software.entries()].sort(([, a], [, b]) => !!a.sv.unknown - !!b.sv.unknown ||
       !a.sv.product - !b.sv.product || (a.sv.product || a.sv.name).localeCompare(b.sv.product || b.sv.name));
     const ports = list.reduce((n, [, g]) => n + g.rows.length, 0);
     const d = group(c.label, `${list.length} Software`, ports);
-    const [t, tbody] = table(["Software", "Version", "Dienst", "Gerät", "Port", "Erkannt"]);
+    const [t, tbody] = table(["Software", "Version", "Dienst", "Gerät", "Port", "Erkannt", ""]);
     t.classList.add("svc-tree");
     for (const [k, g] of list) {
       const items = [...g.rows].sort((a, b) => versionOrder(a, b) || ipCompare(a.h.ip, b.h.ip) || a.port - b.port);
-      const name = g.sv.product || "unbekannte Software";
+      const name = softwareName(g.sv);
       if (items.length === 1) {
         tbody.appendChild(serviceRow(items[0], name, false));
         continue;
@@ -1191,16 +1283,17 @@ function renderServicesByCategory(box, rows) {
       tr.className = "clickable svc-parent";
       tr.tabIndex = 0;
       tr.setAttribute("aria-expanded", String(open));
-      const sw = cell(tr, "", g.sv.product ? "strong" : "muted");
+      const sw = cell(tr, "", g.sv.unknown ? "muted unrecognized" : g.sv.product ? "strong" : "muted");
       sw.append(el("span", open ? "▾" : "▸", "caret"), document.createTextNode(name));
       const versions = new Set(items.map((r) => r.sv.version || "–"));
       cell(tr, versions.size === 1 ? [...versions][0] : `${versions.size} Versionen`, versions.size === 1 ? "mono" : "muted");
-      cell(tr, [...new Set(items.map((r) => r.sv.name))].join(", "));
+      cell(tr, [...new Set(items.map((r) => r.sv.name || "–"))].join(", "));
       const devices = new Set(items.map((r) => hostKey(r.h))).size;
       cell(tr, `${devices} ${devices === 1 ? "Gerät" : "Geräte"}`, "muted");
       cell(tr, [...new Set(items.map((r) => r.port))].sort((a, b) => a - b).join(", "), "mono");
       const last = items.map((r) => r.sv.seen_at).filter(Boolean).sort().pop();
       cell(tr, last ? ago(last) : "–");
+      cell(tr, "", "bell-cell").appendChild(categoryButton(g.sv, items.map((r) => r.port)));
       const toggle = () => { if (open) svcOpen.delete(k); else svcOpen.add(k); renderServiceTables(); };
       tr.addEventListener("click", toggle);
       tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
@@ -1217,14 +1310,18 @@ function renderServicesByCategory(box, rows) {
 function serviceRow(r, name, child) {
   const tr = document.createElement("tr");
   if (child) tr.className = "svc-child";
-  const sw = cell(tr, "", r.sv.product ? "" : "muted");
+  const sw = cell(tr, "", r.sv.unknown ? "muted unrecognized" : r.sv.product ? "" : "muted");
   sw.append(el("span", "", "caret"), document.createTextNode(name));
   cell(tr, r.sv.version || "–", "mono").title = r.sv.extra || "";
-  cell(tr, r.sv.name);
+  cell(tr, r.sv.name || "–");
   const dev = cell(tr, "");
   dev.append(el("span", r.h.ip, "mono"), document.createTextNode(" "), hostName(r.h));
   cell(tr, String(r.port), "mono");
-  cell(tr, r.sv.seen_at ? ago(r.sv.seen_at) : "–").title = r.sv.method === "nmap" ? "erkannt mit nmap" : "erkannt über Banner/Header";
+  cell(tr, r.sv.seen_at ? ago(r.sv.seen_at) : "–").title = r.sv.unknown
+    ? "Port offen, Dienst noch nicht erkannt (Kategorie nach Portnummer geschätzt)"
+    : r.sv.method === "nmap" ? "erkannt mit nmap" : "erkannt über Banner/Header";
+  const btn = cell(tr, "", "bell-cell");
+  if (!child) btn.appendChild(categoryButton(r.sv, [r.port]));
   return tr;
 }
 
@@ -1239,19 +1336,152 @@ function renderServicesByDevice(box, rows) {
   for (const { h, rows: list } of [...devices.values()].sort((a, b) => ipCompare(a.h.ip, b.h.ip))) {
     const name = h.custom_name || h.hostname;
     const d = group(h.ip + (name ? " " + name : ""), networkName(h.network_id), list.length);
-    const [t, tbody] = table(["Port", "Kategorie", "Software", "Version", "Dienst"]);
+    const [t, tbody] = table(["Port", "Kategorie", "Software", "Version", "Dienst", ""]);
     for (const r of list.sort((a, b) => catRank(a.sv.category) - catRank(b.sv.category) || a.port - b.port)) {
       const tr = document.createElement("tr");
       cell(tr, String(r.port), "mono");
       cell(tr, "").appendChild(el("span", r.sv.category_label, "pill cat cat-" + r.sv.category));
-      cell(tr, r.sv.product || "–", r.sv.product ? "" : "muted");
+      cell(tr, r.sv.unknown ? "nicht erkannt" : r.sv.product || "–", r.sv.unknown ? "muted unrecognized" : r.sv.product ? "" : "muted");
       cell(tr, r.sv.version || "–", "mono").title = r.sv.extra || "";
-      cell(tr, r.sv.name);
+      cell(tr, r.sv.name || "–");
+      cell(tr, "", "bell-cell").appendChild(categoryButton(r.sv, [r.port]));
       tbody.appendChild(tr);
     }
     d.appendChild(t);
     box.appendChild(d);
   }
+}
+
+// ---- Own category rules: the pencil next to a service opens a dialog
+// that assigns its software, protocol or port to a (new) category.
+
+let categoryList = null; // GET /api/v1/admin/categories
+
+async function loadCategories() {
+  categoryList = await api("GET", "/api/v1/admin/categories");
+  return categoryList;
+}
+
+const ruleKindLabel = { product: "Software enthält", service: "Dienst (Protokoll)", port: "Port" };
+
+function categoryButton(sv, ports) {
+  const b = el("button", "", "report-toggle");
+  b.type = "button";
+  b.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>';
+  const what = sv.product || sv.name || "Port " + ports[0];
+  b.title = `Kategorie von „${what}“ ändern`;
+  b.setAttribute("aria-label", b.title);
+  b.addEventListener("click", (ev) => { ev.stopPropagation(); openCategoryDialog(sv, [...new Set(ports)]); });
+  return b;
+}
+
+async function openCategoryDialog(sv, ports) {
+  const dlg = $("#cat-dialog");
+  const f = $("#cat-form");
+  const msg = $("#cat-msg");
+  msg.hidden = true;
+  f.reset();
+  try { await loadCategories(); } catch (e) { message("#svc-msg", "Fehler: " + e.message, true); return; }
+  const sel = f.category;
+  sel.replaceChildren();
+  for (const c of categoryList.categories) sel.appendChild(new Option(c.label, c.id));
+  sel.appendChild(new Option("Neue Kategorie …", "__new"));
+  sel.value = sv.category;
+  // Scope: software (if known), protocol (if known), port (if only one).
+  const scopes = $("#cat-scopes");
+  scopes.replaceChildren();
+  const opts = [];
+  if (sv.product) opts.push(["product", sv.product, `Software „${sv.product}“`, "überall, wo diese Software läuft"]);
+  if (sv.name) opts.push(["service", sv.name, `Dienst „${sv.name}“`, "alle Ports mit diesem Protokoll, außer die Software hat eine eigene Regel"]);
+  if (ports.length === 1) opts.push(["port", String(ports[0]), `Port ${ports[0]}`, "alles auf dieser Portnummer, auch nicht erkannte Dienste"]);
+  opts.forEach(([kind, value, label, help], i) => {
+    const lab = el("label", undefined, "inline");
+    const rb = document.createElement("input");
+    rb.type = "radio"; rb.name = "scope"; rb.value = kind; rb.dataset.value = value; rb.checked = i === 0;
+    lab.append(rb, el("span", undefined));
+    lab.lastChild.append(el("strong", label), el("span", help, "help"));
+    scopes.appendChild(lab);
+  });
+  const toggleNew = () => { $("#cat-new").hidden = sel.value !== "__new"; f.label.required = sel.value === "__new"; };
+  sel.onchange = toggleNew;
+  toggleNew();
+  dlg.showModal();
+}
+
+async function saveCategoryRule(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  const msg = $("#cat-msg");
+  const scope = f.querySelector("input[name=scope]:checked");
+  if (!scope) { message(msg, "Nichts zum Zuordnen.", true); return; }
+  const btn = f.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    let cat = f.category.value;
+    if (cat === "__new") cat = (await api("POST", "/api/v1/admin/categories", { label: f.label.value })).id;
+    await api("POST", "/api/v1/admin/category-rules", { kind: scope.value, value: scope.dataset.value, category: cat });
+    $("#cat-dialog").close();
+    if (currentTab === "services") await renderServices();
+    if (currentTab === "admin") await renderCategoryRules();
+  } catch (e) {
+    message(msg, "Nicht gespeichert: " + e.message, true);
+  } finally { btn.disabled = false; }
+}
+
+function setupCategoryDialog() {
+  const dlg = $("#cat-dialog");
+  $("#cat-form").addEventListener("submit", saveCategoryRule);
+  $("#cat-cancel").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+  $("#cat-create-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api("POST", "/api/v1/admin/categories", { label: ev.target.label.value });
+      ev.target.reset();
+      $("#cat-admin-msg").hidden = true;
+      await renderCategoryRules();
+    } catch (e) { message("#cat-admin-msg", "Fehler: " + e.message, true); }
+  });
+}
+
+// Administration: all rules and own categories, with delete.
+async function renderCategoryRules() {
+  const list = await loadCategories();
+  const tbody = $("#cat-rules");
+  tbody.replaceChildren();
+  for (const r of list.rules) {
+    const tr = document.createElement("tr");
+    cell(tr, ruleKindLabel[r.kind] || r.kind);
+    cell(tr, r.value, "mono");
+    cell(tr, "").appendChild(el("span", r.category_label, "pill cat cat-" + r.category));
+    cell(tr, `${fmt(r.created_at)} (${r.created_by})`, "muted small");
+    const del = el("button", "Löschen", "ghost small");
+    del.type = "button";
+    del.addEventListener("click", async () => {
+      try { await api("DELETE", `/api/v1/admin/category-rules/${r.id}`); await renderCategoryRules(); }
+      catch (e) { message("#cat-admin-msg", "Fehler: " + e.message, true); }
+    });
+    cell(tr, "").appendChild(del);
+    tbody.appendChild(tr);
+  }
+  if (!list.rules.length) emptyRow(tbody, 5, "Noch keine eigenen Regeln – Stift ✎ neben einem Dienst auf der Seite „Dienste“.");
+  const own = $("#cat-own");
+  own.replaceChildren();
+  for (const c of list.categories.filter((x) => !x.builtin)) {
+    const tr = document.createElement("tr");
+    cell(tr, c.label);
+    cell(tr, c.rules === 1 ? "1 Regel" : `${c.rules} Regeln`, "muted");
+    const del = el("button", "Löschen", "ghost small");
+    del.type = "button";
+    del.addEventListener("click", async () => {
+      if (c.rules && !confirm(`Kategorie „${c.label}“ und ihre ${c.rules} Regel(n) löschen? Die Dienste fallen auf die eingebaute Zuordnung zurück.`)) return;
+      try { await api("DELETE", `/api/v1/admin/categories/${encodeURIComponent(c.id)}`); await renderCategoryRules(); }
+      catch (e) { message("#cat-admin-msg", "Fehler: " + e.message, true); }
+    });
+    cell(tr, "").appendChild(del);
+    own.appendChild(tr);
+  }
+  if (!own.children.length) emptyRow(own, 3, "Keine eigenen Kategorien.");
 }
 
 function setupServices() {
@@ -1764,6 +1994,7 @@ async function renderAudit() {
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of $$(".tab")) b.addEventListener("click", () => selectTab(b.dataset.tab));
   setupQuietDialog();
+  setupCategoryDialog();
   setupNetworkDialog();
   $("#export-token-form").addEventListener("submit", createExportToken);
   $("#theme-switch").addEventListener("click", () => {
