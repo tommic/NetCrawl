@@ -237,6 +237,8 @@ details.svc-group > table th:first-child, details.svc-group > table td:first-chi
 tr.svc-parent td { font-weight: 500; }
 tr.svc-child td { background: var(--field); }
 tr.svc-child td:first-child { border-left: 2px solid var(--line-strong); }
+.unrecognized { font-style: italic; }
+.chip-unknown { border-style: dashed; }
 .pill.cat { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--hover); color: var(--fg-soft); }
 .unsaved span { flex: 1 1 200px; color: var(--fg); }
 .unsaved button.small { margin: 0; }

@@ -43,6 +43,9 @@ type Store struct {
 	settings     map[string]string
 	exportTokens []store.ExportToken
 	nextToken    int64
+	categories   []store.CustomCategory
+	rules        []store.CategoryRule
+	nextRule     int64
 }
 
 // New returns an empty store.
@@ -793,4 +796,67 @@ func (s *Store) DeleteExportToken(_ context.Context, id int64) error {
 		}
 	}
 	return store.ErrNotFound
+}
+
+func (s *Store) ListCustomCategories(_ context.Context) ([]store.CustomCategory, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.categories), nil
+}
+
+func (s *Store) CreateCustomCategory(_ context.Context, c store.CustomCategory) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.categories {
+		if o.ID == c.ID || o.Label == c.Label {
+			return store.ErrExists
+		}
+	}
+	s.categories = append(s.categories, c)
+	return nil
+}
+
+func (s *Store) DeleteCustomCategory(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.categories, func(c store.CustomCategory) bool { return c.ID == id })
+	if i < 0 {
+		return store.ErrNotFound
+	}
+	s.categories = slices.Delete(s.categories, i, i+1)
+	s.rules = slices.DeleteFunc(s.rules, func(r store.CategoryRule) bool { return r.Category == id })
+	return nil
+}
+
+func (s *Store) ListCategoryRules(_ context.Context) ([]store.CategoryRule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.rules), nil
+}
+
+func (s *Store) PutCategoryRule(_ context.Context, r store.CategoryRule) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, o := range s.rules {
+		if o.Kind == r.Kind && o.Value == r.Value {
+			r.ID = o.ID
+			s.rules[i] = r
+			return r.ID, nil
+		}
+	}
+	s.nextRule++
+	r.ID = s.nextRule
+	s.rules = append(s.rules, r)
+	return r.ID, nil
+}
+
+func (s *Store) DeleteCategoryRule(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.rules, func(r store.CategoryRule) bool { return r.ID == id })
+	if i < 0 {
+		return store.ErrNotFound
+	}
+	s.rules = slices.Delete(s.rules, i, i+1)
+	return nil
 }
