@@ -198,6 +198,7 @@ func (s *Server) networkJob(ctx context.Context, n store.Network, kind string, t
 	id := n.ID
 	return CreateJob(ctx, s.st, scheduledActor, JobRequest{
 		CrawlerID: n.CrawlerID, Targets: targets, Deny: n.Deny, Ports: ports, MaxHosts: c.MaxHosts,
+		TimeoutMs:  int(n.PortTimeout.Milliseconds()),
 		TTLSeconds: int(ttl.Seconds()), Kind: kind, ReverseDNS: n.ReverseDNS, Services: services, NetworkID: &id,
 	}, now)
 }

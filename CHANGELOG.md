@@ -9,6 +9,18 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.16.0 – 2026-12-15
+
+- Weniger Fehlmeldungen bei Ports, die nur manchmal antworten (typisch HTTP/HTTPS auf ausgelasteten Servern):
+  Antwortet ein bekannter offener Port im Portscan nicht, prüft der Crawler ihn noch bis zu zweimal mit längerer
+  Wartezeit nach (4 × Timeout, 2–10 s). Erst wenn er dann weiter schweigt, meldet NetCrawl „nicht mehr offen“ – mit
+  dem Zusatz „(nachgeprüft)“. Bisher reichte ein einziger verpasster Verbindungsversuch für das Paar „nicht mehr
+  offen“ / „neu offen“ bei jedem Scan.
+- Wartezeit pro Port je Netz einstellbar (Netz bearbeiten → „Wartezeit pro Port“, 100–10.000 ms, Standard 500;
+  CLI `--port-timeout`). Migration 0014, bestehende Netze behalten 500 ms.
+- Protokoll: Portscan-Jobs tragen `recheck` (bekannte offene Ports je Adresse), Ergebnisse `rechecked`. Ältere
+  Crawler ignorieren das Feld und melden wie bisher; für die Nachprüfung muss der Crawler aktualisiert werden.
+
 ## 0.15.0 – 2026-11-30
 
 - Eigene Geräteseite statt Seitenpanel: Klick auf ein Gerät im Inventar öffnet `#/geraet/<Netz>/<IP>` (Zurück im

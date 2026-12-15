@@ -84,6 +84,13 @@ type Job struct {
 	// Services asks for service/version detection on the open ports found
 	// (port scan jobs). The agent only does it if its local config allows it.
 	Services bool `json:"services,omitempty"`
+	// Recheck lists, per address, the ports the server knows as open
+	// (port scan jobs). If one of them doesn't answer in the scan, the
+	// agent tries it again with a longer timeout before reporting it
+	// closed, so a busy server doesn't look like a closed port. Only
+	// addresses and ports inside the job are contacted. Older agents
+	// ignore the field.
+	Recheck map[string][]int `json:"recheck,omitempty"`
 	// ResultToken (base64url) is the HMAC key for this job's result. It is
 	// valid for exactly one accepted result.
 	ResultToken string `json:"result_token"`
@@ -103,6 +110,9 @@ type Result struct {
 	Started      time.Time              `json:"started"`
 	Finished     time.Time              `json:"finished"`
 	Networks     []result.NetworkResult `json:"networks"`
+	// Rechecked lists, per address, the ports of Job.Recheck that stayed
+	// closed after the recheck; they are really gone.
+	Rechecked map[string][]int `json:"rechecked,omitempty"`
 }
 
 // Error is the JSON body of every non-2xx API response.

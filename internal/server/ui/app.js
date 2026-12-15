@@ -1327,6 +1327,7 @@ async function openNetworkDialog(n) {
   for (const p of networkPairs) { setPair(f[p[0]], f[p[0] + "_unit"], v[p[1]]); pairMin(f, p); }
   f.scan_preset.value = v.scan_preset;
   f.scan_ports.value = v.scan_preset === "custom" ? portSummary(v.scan_ports) : "";
+  f.port_timeout_ms.value = v.port_timeout_ms || 500;
   f.reverse_dns.checked = v.reverse_dns;
   f.enabled.checked = v.enabled;
   showPresetInfo();
@@ -1377,6 +1378,7 @@ async function saveNetwork(ev) {
     discovery_ports: editing ? editing.discovery_ports : [],
     scan_preset: custom ? "" : f.scan_preset.value,
     scan_ports: custom ? list(f.scan_ports.value) : [], // the server reads "8000-8100"
+    port_timeout_ms: parseInt(f.port_timeout_ms.value, 10),
     reverse_dns: f.reverse_dns.checked,
     enabled: f.enabled.checked,
   };

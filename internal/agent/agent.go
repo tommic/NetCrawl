@@ -388,6 +388,9 @@ func (a *Agent) scan(ctx context.Context, job *protocol.Job) (protocol.Result, [
 		res.Networks = append(res.Networks, r)
 		return nil
 	})
+	if err == nil {
+		a.recheck(ctx, job, &res)
+	}
 	if err == nil && job.Services && !a.cfg.NoServiceDetection && a.Services != nil {
 		a.addServices(ctx, &res)
 	}

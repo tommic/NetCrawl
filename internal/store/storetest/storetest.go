@@ -315,7 +315,7 @@ func addNetwork(t *testing.T, s store.Store, crawlerID, name string) store.Netwo
 		DiscoveryPorts: []int{22, 80}, ScanPorts: []int{22, 80, 443},
 		DiscoveryInterval: 30 * time.Minute, PortscanInterval: 24 * time.Hour,
 		OfflineInfoAfter: 24 * time.Hour, OfflineWarnAfter: 7 * 24 * time.Hour, OfflineCriticalAfter: time.Hour,
-		ServiceInterval: 24 * time.Hour, ReverseDNS: true, Enabled: true, CreatedAt: t0,
+		ServiceInterval: 24 * time.Hour, PortTimeout: 500 * time.Millisecond, ReverseDNS: true, Enabled: true, CreatedAt: t0,
 	}
 	id, err := s.CreateNetwork(context.Background(), n)
 	mustNoErr(t, err)
@@ -340,19 +340,20 @@ func testNetworks(t *testing.T, s store.Store) {
 	mustNoErr(t, err)
 	if got.Name != "Heimnetz" || len(got.Targets) != 1 || len(got.Deny) != 1 || len(got.ScanPorts) != 3 ||
 		got.DiscoveryInterval != 30*time.Minute || got.OfflineWarnAfter != 7*24*time.Hour || got.OfflineCriticalAfter != time.Hour || !got.ReverseDNS ||
+		got.PortTimeout != 500*time.Millisecond ||
 		!got.Enabled || got.BaselineDone || got.LastDiscoveryAt != nil {
 		t.Errorf("network = %+v", got)
 	}
 
 	got.Name, got.Enabled, got.DiscoveryInterval, got.Deny = "Büro", false, time.Hour, nil
-	got.OfflineCriticalAfter = 15 * time.Minute
+	got.OfflineCriticalAfter, got.PortTimeout = 15*time.Minute, 2*time.Second
 	mustNoErr(t, s.UpdateNetworkSettings(ctx, got))
 	ld, lp := t0.Add(time.Minute), t0.Add(2*time.Minute)
 	mustNoErr(t, s.UpdateNetworkSchedule(ctx, n.ID, &ld, &lp, &lp))
 	got, _ = s.Network(ctx, n.ID)
 	if got.Name != "Büro" || got.Enabled || got.DiscoveryInterval != time.Hour || len(got.Deny) != 0 || got.OfflineCriticalAfter != 15*time.Minute ||
 		got.LastDiscoveryAt == nil || !got.LastDiscoveryAt.Equal(ld) || !got.LastPortscanAt.Equal(lp) ||
-		got.LastServicesAt == nil || !got.LastServicesAt.Equal(lp) || got.ServiceInterval != 24*time.Hour {
+		got.LastServicesAt == nil || !got.LastServicesAt.Equal(lp) || got.ServiceInterval != 24*time.Hour || got.PortTimeout != 2*time.Second {
 		t.Errorf("updated network = %+v", got)
 	}
 	got.ID = 999

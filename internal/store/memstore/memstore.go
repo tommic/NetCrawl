@@ -473,6 +473,7 @@ func (s *Store) UpdateNetworkSettings(_ context.Context, n store.Network) error 
 	cur.DiscoveryInterval, cur.PortscanInterval = n.DiscoveryInterval, n.PortscanInterval
 	cur.OfflineInfoAfter, cur.OfflineWarnAfter = n.OfflineInfoAfter, n.OfflineWarnAfter
 	cur.OfflineCriticalAfter, cur.ServiceInterval = n.OfflineCriticalAfter, n.ServiceInterval
+	cur.PortTimeout = n.PortTimeout
 	cur.ReverseDNS, cur.Enabled = n.ReverseDNS, n.Enabled
 	s.networks[n.ID] = cur
 	return nil

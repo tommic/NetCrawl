@@ -125,7 +125,8 @@ func TestInventoryFlow(t *testing.T) {
 	stopA()
 	cycle(24*time.Hour + time.Minute)
 	ev, _ = e.st.ListEvents(ctx, store.EventFilter{NetworkID: n.ID})
-	if len(ev) != 2 || ev[0].Type != inventory.TypePortClosed || ev[0].Severity != store.SeverityInfo {
+	if len(ev) != 2 || ev[0].Type != inventory.TypePortClosed || ev[0].Severity != store.SeverityInfo ||
+		!strings.HasSuffix(ev[0].Message, inventory.RecheckedNote) {
 		t.Fatalf("after closing port A: %+v", ev)
 	}
 	e.proof("Geschlossener Port → Ereignis „%s“ (Info).", ev[0].Message)

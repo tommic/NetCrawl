@@ -11,10 +11,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"slices"
 	"time"
 
 	"netcrawler/internal/eventlog"
 	"netcrawler/internal/inventory"
+	"netcrawler/internal/iprange"
 	"netcrawler/internal/notify"
 	"netcrawler/internal/protocol"
 	"netcrawler/internal/store"
@@ -248,8 +251,51 @@ func (s *Server) handleJobPoll(w http.ResponseWriter, r *http.Request) {
 		Deny:        j.Deny,
 		ReverseDNS:  j.ReverseDNS,
 		Services:    j.Services,
+		Recheck:     s.recheckPorts(ctx, j),
 		ResultToken: protocol.EncodeKey(j.ResultToken),
 	})
+}
+
+// recheckPorts returns, for a network port scan, the ports of the job that
+// the inventory knows as open per host. The crawler tries them again
+// before reporting them closed. Read at delivery, so the list is current;
+// on error the job goes out without it (the crawler then reports a
+// missing port as closed right away, as before).
+func (s *Server) recheckPorts(ctx context.Context, j store.Job) map[string][]int {
+	if j.NetworkID == nil || j.Kind != protocol.JobKindPorts {
+		return nil
+	}
+	hosts, err := s.st.Hosts(ctx, *j.NetworkID)
+	if err != nil {
+		s.log.Error("recheck ports", "network", *j.NetworkID, "job", j.ID, "err", err)
+		return nil
+	}
+	inJob := map[int]bool{}
+	for _, p := range j.Ports {
+		inJob[p] = true
+	}
+	var targets []iprange.Range
+	for _, t := range j.Targets {
+		if r, err := iprange.Parse(t); err == nil {
+			targets = append(targets, r)
+		}
+	}
+	out := map[string][]int{}
+	for _, h := range hosts {
+		addr, err := netip.ParseAddr(h.IP)
+		if err != nil || !slices.ContainsFunc(targets, func(r iprange.Range) bool { return r.Contains(addr) }) {
+			continue
+		}
+		for _, p := range h.Ports {
+			if inJob[p.Port] {
+				out[h.IP] = append(out[h.IP], p.Port)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // handleResult accepts a job result signed with the job's result token.

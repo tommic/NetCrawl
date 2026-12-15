@@ -146,9 +146,11 @@ type Network struct {
 	// ServiceInterval: how often a port scan also identifies the services
 	// (slower, e.g. nmap -sV). New hosts always get it right away.
 	ServiceInterval time.Duration
-	ReverseDNS      bool
-	Enabled         bool
-	CreatedAt       time.Time
+	// PortTimeout: how long scheduled scans wait for a port to answer.
+	PortTimeout time.Duration
+	ReverseDNS  bool
+	Enabled     bool
+	CreatedAt   time.Time
 
 	// Scheduling state, written by UpdateNetworkSchedule.
 	LastDiscoveryAt *time.Time

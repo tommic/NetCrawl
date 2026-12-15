@@ -44,6 +44,12 @@ Beim Portscan erkennt der Crawler, welche Software hinter jedem offenen Port lä
 
 Die Diensterkennung hat einen eigenen Zeitplan pro Netz („Diensterkennung alle …“, Standard 24 Std.): Der Portscan kann z. B. stündlich laufen, Software und Versionen werden nur einmal am Tag ermittelt – das schont empfindliche Geräte und die Logs. Neue Geräte und „Portscan jetzt“ bekommen sie immer. Kontaktiert werden nur Ports, die der Portscan gerade offen gefunden hat. Ergebnis: Seite **Dienste** (Software mit Versionen und Geräten, Suche) und auf der Geräteseite. Abschalten auf dem Crawler: `"no_service_detection": true` in der `agent.json`.
 
+### Ports, die nur manchmal antworten
+
+Ein Port, der beim letzten Scan offen war und jetzt nicht antwortet, wird vom Crawler noch bis zu zweimal mit längerer Wartezeit nachgeprüft, bevor NetCrawl „Port … nicht mehr offen (nachgeprüft)“ meldet. Ausgelastete Webserver, Reverse-Proxys oder fail2ban, die kurz nicht antworten, lösen so kein ständiges „nicht mehr offen“ / „neu offen“ mehr aus. Ein Port, der die Verbindung aktiv ablehnt, gilt sofort als geschlossen.
+
+Wie lange der Scan auf jeden Port wartet, ist pro Netz einstellbar („Wartezeit pro Port“, 100–10.000 ms, Standard 500; CLI `--port-timeout 1500ms`). Ein höherer Wert macht den Portscan langsamer, weil Ports ohne Antwort länger abgewartet werden.
+
 ### Export für KI-Agenten
 
 Unter **Administration → Export für KI-Agenten** gibt es das ganze Inventar als Text: Netze, Geräte mit offenen Ports, Dienste und Versionen, eine Software-Übersicht und die Änderungen der letzten 7 Tage – kompakt für ein Sprachmodell. „Ansehen“/„Herunterladen“ funktionieren angemeldet im Browser.
@@ -193,7 +199,7 @@ docker compose run --rm server network add --crawler lan-1 --name Heimnetz \
   --target 192.168.1.0/24 --deny 192.168.1.1,192.168.1.250-192.168.1.254
 ```
 
-Standards: Erkennung alle 30 Minuten (Ports: 22, 53, 80, 135, 139, 443, 445, 3389, 5000, 8080, 8443, 62078), Portscan alle 24 Stunden (Top 100), Info nach 24 h, Warnung nach 7 Tagen, kritisch für wichtige Geräte nach 60 Minuten, Diensterkennung einmal am Tag. Ändern mit `--discovery-interval`, `--portscan-interval`, `--scan-preset`, `--scan-ports`, `--discovery-ports`, `--offline-info`, `--offline-warn`, `--offline-critical`, `--service-interval`. Oder in der Weboberfläche unter „Netze & Crawler“. Der Portscan geht bis hinunter auf 15 Minuten (`--portscan-interval 30m`).
+Standards: Erkennung alle 30 Minuten (Ports: 22, 53, 80, 135, 139, 443, 445, 3389, 5000, 8080, 8443, 62078), Portscan alle 24 Stunden (Top 100), Info nach 24 h, Warnung nach 7 Tagen, kritisch für wichtige Geräte nach 60 Minuten, Diensterkennung einmal am Tag. Ändern mit `--discovery-interval`, `--portscan-interval`, `--scan-preset`, `--scan-ports`, `--discovery-ports`, `--offline-info`, `--offline-warn`, `--offline-critical`, `--service-interval`, `--port-timeout`. Oder in der Weboberfläche unter „Netze & Crawler“. Der Portscan geht bis hinunter auf 15 Minuten (`--portscan-interval 30m`).
 
 Ein bestehendes Netz ändern – Inventar und Verlauf bleiben erhalten, am Crawler ist nichts zu tun (jeder Job bringt Ziele und Ports mit, die Änderung gilt ab dem nächsten geplanten Scan):
 
