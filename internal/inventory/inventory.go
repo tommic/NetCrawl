@@ -35,11 +35,17 @@ const (
 // as OK (store.Host.QuietPorts). Such events are logged but not notified.
 const QuietNote = " – Reporting deaktiviert"
 
+// RecheckedNote is appended to "port closed" events when the crawler
+// tried the port again with a longer timeout and it still didn't answer.
+const RecheckedNote = " (nachgeprüft)"
+
 // seen collects what a result reports per address.
 type seen struct {
 	hostname string
 	ports    []int
 	services map[int]store.Service
+	// rechecked: ports the crawler tried again and found still closed.
+	rechecked map[int]bool
 }
 
 func collect(res protocol.Result) map[string]seen {
@@ -57,6 +63,17 @@ func collect(res protocol.Result) map[string]seen {
 			}
 			out[ip] = s
 		}
+	}
+	for ip, ports := range res.Rechecked {
+		s, ok := out[ip]
+		if !ok {
+			continue
+		}
+		s.rechecked = map[int]bool{}
+		for _, p := range ports {
+			s.rechecked[p] = true
+		}
+		out[ip] = s
 	}
 	return out
 }
@@ -110,7 +127,7 @@ func ApplyResult(kind, jobID string, res protocol.Result, now time.Time) store.I
 		for _, ip := range sortedKeys(found) {
 			u.markSeen(ip, found[ip].hostname)
 			if kind == protocol.JobKindPorts {
-				u.comparePorts(ip, found[ip].ports)
+				u.comparePorts(ip, found[ip].ports, found[ip].rechecked)
 				u.updateServices(ip, found[ip].services)
 			}
 		}
@@ -239,7 +256,7 @@ func (u *updater) recordAbsence(h *store.Host) {
 // comparePorts updates the port baseline of a host that answered a port
 // scan. The first scan of a host establishes its baseline without
 // warnings.
-func (u *updater) comparePorts(ip string, open []int) {
+func (u *updater) comparePorts(ip string, open []int, rechecked map[int]bool) {
 	h := u.hosts[ip]
 	u.touch(ip)
 	first := h.PortsScannedAt == nil
@@ -298,13 +315,20 @@ func (u *updater) comparePorts(ip string, open []int) {
 	}
 	for _, p := range closed {
 		quiet, note := h.IsQuiet(p), ""
+		if rechecked[p] {
+			note = RecheckedNote
+		}
 		if quiet {
-			note = QuietNote
+			note += QuietNote
+		}
+		d := map[string]any{"port": p}
+		if rechecked[p] {
+			d["rechecked"] = true
 		}
 		u.event(store.Event{
 			IP: ip, Type: TypePortClosed, Severity: store.SeverityInfo, Quiet: quiet,
 			Message: fmt.Sprintf("Port %d auf %s nicht mehr offen%s", p, label(ip, h.Hostname, h.CustomName), note),
-			Details: details(map[string]int{"port": p}),
+			Details: details(d),
 		})
 	}
 }

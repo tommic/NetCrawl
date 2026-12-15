@@ -58,10 +58,10 @@ Usage:
   netcrawl-server job show JOB_ID
   netcrawl-server network add --crawler ID --name NAME --target CIDR[,..] [--deny IP,..] [--discovery-ports P,..]
                               [--scan-ports P,.. | --scan-preset top100] [--discovery-interval 30m] [--portscan-interval 24h]
-                              [--offline-info 24h] [--offline-warn 168h] [--offline-critical 1h] [--service-interval 24h] [--no-reverse-dns]
+                              [--offline-info 24h] [--offline-warn 168h] [--offline-critical 1h] [--service-interval 24h] [--port-timeout 500ms] [--no-reverse-dns]
   netcrawl-server network update --id N [--name NAME] [--target ..] [--deny ..] [--discovery-ports ..]
                               [--scan-ports P,.. | --scan-preset NAME] [--discovery-interval 30m] [--portscan-interval 30m]
-                              [--offline-info 24h] [--offline-warn 168h] [--offline-critical 1h] [--service-interval 24h] [--reverse-dns=false] [--enabled=false]
+                              [--offline-info 24h] [--offline-warn 168h] [--offline-critical 1h] [--service-interval 24h] [--port-timeout 2s] [--reverse-dns=false] [--enabled=false]
                               (changes only the given settings; --deny "" removes all exclusions)
   netcrawl-server network list
   netcrawl-server network scan --id N [--kind discovery|ports]
@@ -351,6 +351,7 @@ func run(args []string) error {
 		offInfo := fs.Duration("offline-info", server.DefaultOfflineInfoHours*time.Hour, "info event when a host is gone this long")
 		offWarn := fs.Duration("offline-warn", server.DefaultOfflineWarnHours*time.Hour, "warning event when a host is gone this long")
 		offCrit := fs.Duration("offline-critical", server.DefaultOfflineCriticalMinutes*time.Minute, "critical event when an important host is gone this long")
+		portTimeout := fs.Duration("port-timeout", server.DefaultPortTimeoutMs*time.Millisecond, "how long scans wait for a port to answer (100ms-10s)")
 		noDNS := fs.Bool("no-reverse-dns", false, "do not ask crawlers for PTR lookups")
 		if err := fs.Parse(rest); err != nil {
 			return err
@@ -379,7 +380,8 @@ func run(args []string) error {
 			DiscoveryPorts: dp, ScanPorts: sp, ScanPreset: *scanPreset,
 			DiscoveryIntervalMinute: int(discEvery.Minutes()), PortscanIntervalMinutes: int(scanEvery.Minutes()),
 			OfflineInfoHours: int(offInfo.Hours()), OfflineWarnHours: int(offWarn.Hours()),
-			OfflineCriticalMinutes: crit, ServiceIntervalMinutes: svc, ReverseDNS: &rdns,
+			OfflineCriticalMinutes: crit, ServiceIntervalMinutes: svc, PortTimeoutMs: int(portTimeout.Milliseconds()),
+			ReverseDNS: &rdns,
 		}, time.Now())
 		if err != nil {
 			return err
@@ -403,6 +405,7 @@ func run(args []string) error {
 		offInfo := fs.Duration("offline-info", 0, "info event when a host is gone this long")
 		offWarn := fs.Duration("offline-warn", 0, "warning event when a host is gone this long")
 		offCrit := fs.Duration("offline-critical", 0, "critical event when an important host is gone this long")
+		portTimeout := fs.Duration("port-timeout", 0, "how long scans wait for a port to answer (100ms-10s)")
 		rdns := fs.Bool("reverse-dns", true, "ask crawlers for PTR lookups")
 		enabled := fs.Bool("enabled", true, "scan this network")
 		if err := fs.Parse(rest); err != nil {
@@ -460,6 +463,11 @@ func run(args []string) error {
 		if set["offline-critical"] {
 			if req.OfflineCriticalMinutes, err = wholeMinutes("offline-critical", *offCrit); err != nil {
 				return err
+			}
+		}
+		if set["port-timeout"] {
+			if req.PortTimeoutMs = int(portTimeout.Milliseconds()); req.PortTimeoutMs == 0 {
+				return fmt.Errorf("--port-timeout must be at least %dms", server.MinPortTimeoutMs)
 			}
 		}
 		if set["reverse-dns"] {

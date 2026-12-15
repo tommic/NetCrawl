@@ -367,3 +367,21 @@ func TestAbsences(t *testing.T) {
 		t.Errorf("after retention = %+v", h.Absences)
 	}
 }
+
+// A port the crawler rechecked before reporting it closed gets a note.
+func TestRecheckedPortClosed(t *testing.T) {
+	f := newFixture(t)
+	f.apply(protocol.JobKindDiscovery, t0, map[string]string{"10.0.0.5": "srv:"})
+	f.apply(protocol.JobKindPorts, t0.Add(time.Hour), map[string]string{"10.0.0.5": "srv:22,80"})
+
+	res := resultOf(map[string]string{"10.0.0.5": "srv:"})
+	res.Rechecked = map[string][]int{"10.0.0.5": {80}, "10.0.0.9": {80}}
+	ev := f.applyResult(protocol.JobKindPorts, t0.Add(2*time.Hour), res)
+	expect(t, ev, "port.closed/info@10.0.0.5 port.closed/info@10.0.0.5")
+	if strings.Contains(ev[0].Message, "nachgeprüft") || strings.Contains(string(ev[0].Details), "rechecked") {
+		t.Errorf("port 22 not rechecked: %q %s", ev[0].Message, ev[0].Details)
+	}
+	if !strings.HasSuffix(ev[1].Message, "nicht mehr offen (nachgeprüft)") || !strings.Contains(string(ev[1].Details), `"rechecked":true`) {
+		t.Errorf("port 80: %q %s", ev[1].Message, ev[1].Details)
+	}
+}

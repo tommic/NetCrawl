@@ -71,6 +71,8 @@ Felder für Netz-Jobs des Schedulers:
 - `deny`: Adressen/Bereiche innerhalb der Ziele, die nicht kontaktiert werden.
 - `reverse_dns`: Hostnamen per PTR abfragen – nur wenn auch die lokale Crawler-Konfiguration `reverse_dns: true` hat.
 - `services` (Portscan-Jobs, wenn die Diensterkennung des Netzes fällig ist): Dienst und Version hinter den gefundenen offenen Ports erkennen (`nmap -sV`, falls installiert, sonst Banner/HTTP/TLS) und in `details` melden (`service`, `product`, `serviceVersion`, `serviceExtra`, `serviceMethod`). Es werden nur Ports kontaktiert, die der Scan offen gefunden hat; mit `no_service_detection: true` in der lokalen Konfiguration nie.
+- `recheck` (Portscan-Jobs, ab 0.16.0): je Adresse die Ports, die der Server als offen kennt, z. B. `{"192.168.1.20": [80, 443]}`. Antwortet einer davon im Scan nicht, versucht der Crawler ihn noch bis zu zweimal mit längerer Wartezeit (4 × `timeout_ms`, mindestens 2 s, höchstens 10 s), bevor er ihn als geschlossen meldet – ein ausgelasteter Webserver sieht so nicht wie ein geschlossener Port aus. Nachgeprüft werden nur Hosts, die im Scan geantwortet haben, und nur Ports aus `ports`. Ältere Crawler ignorieren das Feld.
+- `timeout_ms` kommt bei Netz-Jobs aus der Einstellung „Wartezeit pro Port“ des Netzes (Standard 500).
 
 In beiden Arten meldet der Crawler auch Hosts ohne offenen Port, die eine Verbindung aktiv abgelehnt haben (sie sind online).
 
@@ -102,7 +104,7 @@ X-Result-HMAC: 51aa…              (Schlüssel: Result-Token, job_id gesetzt)
 {"job_id":"…","crawler_id":"pilot-1","agent_version":"…","started":"…","finished":"…","networks":[ … ]}
 ```
 
-`networks` enthält pro `/24` dasselbe Format wie die JSON-Dateien des CLI (`results/*.json`).
+`networks` enthält pro `/24` dasselbe Format wie die JSON-Dateien des CLI (`results/*.json`). Optional `rechecked`: je Adresse die Ports aus `recheck`, die auch nach der Nachprüfung nicht geantwortet haben; das Ereignis „nicht mehr offen“ bekommt dann den Zusatz „(nachgeprüft)“.
 
 Der Server prüft in dieser Reihenfolge:
 

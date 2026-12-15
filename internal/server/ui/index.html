@@ -191,6 +191,10 @@
               <details class="help-more port-list" id="preset-info"><summary id="preset-count"></summary><p class="mono small" id="preset-ports"></p></details>
               <label id="custom-ports-field">Eigene Ports <input name="scan_ports" spellcheck="false" placeholder="22, 80, 443, 8000-8100">
                 <span class="help">Einzelne Ports und Bereiche, mit Komma getrennt.</span></label>
+              <div class="setting">
+                <div class="setting-text"><strong>Wartezeit pro Port</strong><span class="help">So lange wartet der Crawler auf eine Antwort, bevor ein Port als „nicht offen“ zählt. Standard 500&nbsp;ms. Melden Webserver o.&nbsp;ä. ihre Ports ab und zu als geschlossen, hilft ein höherer Wert (z.&nbsp;B. 1500). Bekannte offene Ports werden vor einer „nicht mehr offen“-Meldung ohnehin noch einmal länger geprüft.</span></div>
+                <span class="pair"><span class="pre">max.</span><input name="port_timeout_ms" type="number" min="100" max="10000" step="100" required aria-label="Wartezeit pro Port in Millisekunden"><span class="pre">ms</span></span>
+              </div>
               <details class="help-more"><summary>Was ist was?</summary>
                 <p>Die Auswahllisten sind fest im Server eingebaut. <strong>Top 100</strong> entspricht <code>nmap --top-ports 100</code> und deckt die meisten Dienste im Heimnetz ab. Wer gezielt bestimmte Ports braucht, nimmt „Eigene Ports“ – hier oder auf der Kommandozeile mit <code>network update --id N --scan-ports 22,80,8000-8100</code>.</p>
                 <p>Die Host-Erkennung nutzt immer ihre eigene kurze Liste (<span id="discovery-ports" class="tip"></span>).</p>

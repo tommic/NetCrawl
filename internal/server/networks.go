@@ -29,8 +29,12 @@ const (
 	// Service detection (nmap -sV) daily; at most as often as port scans
 	// can run.
 	DefaultServiceIntervalMinutes = 24 * 60
-	DefaultDiscoveryPreset        = "discovery"
-	DefaultScanPreset             = "top100"
+	// How long a scan waits for a port to answer. Busy web servers can
+	// need more; the crawler accepts at most MaxJobTimeoutMs.
+	DefaultPortTimeoutMs   = DefaultJobTimeoutMs
+	MinPortTimeoutMs       = 100
+	DefaultDiscoveryPreset = "discovery"
+	DefaultScanPreset      = "top100"
 )
 
 // NetworkRequest describes a network to scan. Zero values get defaults.
@@ -56,9 +60,12 @@ type NetworkRequest struct {
 	OfflineCriticalMinutes int `json:"offline_critical_minutes"`
 	// ServiceIntervalMinutes: how often port scans also identify services
 	// (default daily, at least MinPortscanMinutes).
-	ServiceIntervalMinutes int   `json:"service_interval_minutes"`
-	ReverseDNS             *bool `json:"reverse_dns"`
-	Enabled                *bool `json:"enabled"`
+	ServiceIntervalMinutes int `json:"service_interval_minutes"`
+	// PortTimeoutMs: how long scans wait for a port to answer
+	// (default 500, MinPortTimeoutMs-MaxJobTimeoutMs).
+	PortTimeoutMs int   `json:"port_timeout_ms"`
+	ReverseDNS    *bool `json:"reverse_dns"`
+	Enabled       *bool `json:"enabled"`
 }
 
 // buildNetwork validates a request against the crawler's release and
@@ -136,6 +143,7 @@ func buildNetwork(ctx context.Context, st store.Store, req NetworkRequest) (stor
 		n.OfflineCriticalAfter = max(DefaultOfflineCriticalMinutes*time.Minute, 2*n.DiscoveryInterval)
 	}
 	n.ServiceInterval = time.Duration(def(req.ServiceIntervalMinutes, DefaultServiceIntervalMinutes)) * time.Minute
+	n.PortTimeout = time.Duration(def(req.PortTimeoutMs, DefaultPortTimeoutMs)) * time.Millisecond
 	if req.PortscanIntervalMinutes != 0 {
 		n.PortscanInterval = time.Duration(req.PortscanIntervalMinutes) * time.Minute
 	}
@@ -148,6 +156,8 @@ func buildNetwork(ctx context.Context, st store.Store, req NetworkRequest) (stor
 		return store.Network{}, invalid("offline_info_hours must be at least 1 and offline_warn_hours at least offline_info_hours")
 	case n.ServiceInterval < MinPortscanMinutes*time.Minute:
 		return store.Network{}, invalid("service_interval_minutes must be at least %d", MinPortscanMinutes)
+	case n.PortTimeout < MinPortTimeoutMs*time.Millisecond || n.PortTimeout > MaxJobTimeoutMs*time.Millisecond:
+		return store.Network{}, invalid("port_timeout_ms must be between %d and %d", MinPortTimeoutMs, MaxJobTimeoutMs)
 	case n.OfflineCriticalAfter < MinOfflineCriticalMinutes*time.Minute:
 		return store.Network{}, invalid("offline_critical_minutes must be at least %d", MinOfflineCriticalMinutes)
 	case n.OfflineCriticalAfter <= n.DiscoveryInterval:
@@ -191,6 +201,7 @@ func DefaultNetwork() store.Network {
 		OfflineWarnAfter:     DefaultOfflineWarnHours * time.Hour,
 		OfflineCriticalAfter: DefaultOfflineCriticalMinutes * time.Minute,
 		ServiceInterval:      DefaultServiceIntervalMinutes * time.Minute,
+		PortTimeout:          DefaultPortTimeoutMs * time.Millisecond,
 		ReverseDNS:           true, Enabled: true,
 	}
 }
@@ -209,6 +220,7 @@ func RequestFromNetwork(n store.Network) NetworkRequest {
 		OfflineWarnHours:        int(n.OfflineWarnAfter.Hours()),
 		OfflineCriticalMinutes:  int(n.OfflineCriticalAfter.Minutes()),
 		ServiceIntervalMinutes:  int(n.ServiceInterval.Minutes()),
+		PortTimeoutMs:           int(n.PortTimeout.Milliseconds()),
 		ReverseDNS:              &rdns, Enabled: &enabled,
 	}
 }
