@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -50,6 +51,17 @@ func TestExport(t *testing.T) {
 		case h.IP == "10.0.0.20" && h.OS != nil:
 			t.Errorf("os of .20 = %+v", h.OS)
 		}
+	}
+
+	// Every port has a category: from its service, else from the port number.
+	var cats []string
+	for _, h := range decode[[]HostView](t, f.do("GET", "/api/v1/admin/hosts?network_id=1", "", "", c)) {
+		for _, p := range h.Ports {
+			cats = append(cats, fmt.Sprintf("%d:%s:%v", p.Port, p.Category, p.Service != nil))
+		}
+	}
+	if got := strings.Join(cats, " "); got != "22:remote:true 8080:web:true 9999:other:false" {
+		t.Errorf("port categories = %s", got)
 	}
 
 	get := func(path string, auth string) (int, string) {

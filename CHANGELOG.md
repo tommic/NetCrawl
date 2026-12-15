@@ -9,6 +9,18 @@ Solange die Version mit 0 beginnt, kann sich die API noch ändern.
 
 Die Versionen bis 0.5.0 wurden nachträglich aus den gemergten Pull Requests zusammengestellt.
 
+## 0.18.0 – 2026-12-15
+
+- Eigene Kategorie-Regeln: Stift ✎ neben jedem Dienst auf der Seite „Dienste“ ordnet die Software (Name enthält …),
+  den Dienst (Protokoll) oder den Port einer Kategorie zu. Eigene Regeln gelten vor den eingebauten (Software vor
+  Dienst vor Port), auch im KI-Export.
+- Eigene Kategorien (z. B. „Backup“, „Kameras“) direkt im Dialog oder unter Administration → Kategorie-Regeln;
+  dort auch alle Regeln mit Löschen. Eine gelöschte Kategorie nimmt ihre Regeln mit.
+- Nicht erkannte Ports auf der Seite „Dienste“: offene Ports ohne erkannten Dienst erscheinen mit einer Kategorie nach
+  der Portnummer und einem eigenen Chip „Nicht erkannt“. API: `category` je Port.
+- Migration 0015 (neue Tabellen `service_categories`, `category_rules`). API: `/api/v1/admin/categories`,
+  `/api/v1/admin/category-rules`.
+
 ## 0.17.0 – 2026-12-15
 
 - Vermutetes Betriebssystem je Gerät: abgeleitet aus Hostname und erkannten Diensten – SSH-Banner (Ubuntu, Debian

@@ -2,7 +2,11 @@
 // remote access, file sharing, …) for grouped views and the export.
 package servicecat
 
-import "strings"
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
 
 // Category IDs, in display order.
 const (
@@ -97,4 +101,102 @@ func Of(name, product string, port int) string {
 		return c
 	}
 	return Other
+}
+
+// Rule assigns services to a category before the built-in assignment.
+// Kind is "product" (software name contains Value, case-insensitive),
+// "service" (protocol name equals Value) or "port" (port number).
+type Rule struct {
+	Kind, Value, Category string
+}
+
+// Custom is a category created by an administrator.
+type Custom struct {
+	ID, Label string
+}
+
+// Set is the built-in assignment plus the administrators' categories and
+// rules.
+type Set struct {
+	products []Rule // longest value first
+	services map[string]string
+	ports    map[int]string
+	labels   map[string]string
+	order    []string
+}
+
+// Builtin is the set without custom categories or rules.
+var Builtin = NewSet(nil, nil)
+
+// NewSet combines the built-in categories with custom ones and rules.
+// Rules for unknown categories are ignored.
+func NewSet(custom []Custom, rules []Rule) *Set {
+	s := &Set{services: map[string]string{}, ports: map[int]string{}, labels: map[string]string{}}
+	for k, v := range Labels {
+		s.labels[k] = v
+	}
+	s.order = append(s.order, Order[:len(Order)-1]...)
+	for _, c := range custom {
+		if _, ok := s.labels[c.ID]; ok {
+			continue
+		}
+		s.labels[c.ID] = c.Label
+		s.order = append(s.order, c.ID)
+	}
+	s.order = append(s.order, Other)
+	for _, r := range rules {
+		if _, ok := s.labels[r.Category]; !ok {
+			continue
+		}
+		v := strings.ToLower(strings.TrimSpace(r.Value))
+		switch r.Kind {
+		case "product":
+			if v != "" {
+				s.products = append(s.products, Rule{r.Kind, v, r.Category})
+			}
+		case "service":
+			s.services[strings.TrimPrefix(v, "ssl/")] = r.Category
+		case "port":
+			if p, err := strconv.Atoi(v); err == nil {
+				s.ports[p] = r.Category
+			}
+		}
+	}
+	sort.SliceStable(s.products, func(i, j int) bool { return len(s.products[i].Value) > len(s.products[j].Value) })
+	return s
+}
+
+// Of returns the category of a service: the administrators' rules first
+// (software, then protocol, then port), then the built-in assignment.
+func (s *Set) Of(name, product string, port int) string {
+	p := strings.ToLower(product)
+	for _, r := range s.products {
+		if p != "" && strings.Contains(p, r.Value) {
+			return r.Category
+		}
+	}
+	if c, ok := s.services[strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "ssl/")]; ok {
+		return c
+	}
+	if c, ok := s.ports[port]; ok {
+		return c
+	}
+	return Of(name, product, port)
+}
+
+// Label returns the display name of a category.
+func (s *Set) Label(cat string) string {
+	if l, ok := s.labels[cat]; ok {
+		return l
+	}
+	return cat
+}
+
+// Order lists all categories in display order: built-in, custom, Other.
+func (s *Set) Order() []string { return s.order }
+
+// IsBuiltin reports whether cat is a built-in category.
+func IsBuiltin(cat string) bool {
+	_, ok := Labels[cat]
+	return ok
 }

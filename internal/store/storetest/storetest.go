@@ -35,6 +35,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"Notifications":  testNotifications,
 		"CrawlerRelease": testCrawlerRelease,
 		"ExportTokens":   testExportTokens,
+		"Categories":     testCategories,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) { fn(t, newStore(t)) })
@@ -752,4 +753,46 @@ func testExportTokens(t *testing.T, s store.Store) {
 	wantErr(t, s.DeleteExportToken(ctx, id), store.ErrNotFound)
 	_, err = s.UseExportToken(ctx, []byte("hash-1"), t0)
 	wantErr(t, err, store.ErrNotFound)
+}
+
+func testCategories(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	mustNoErr(t, s.CreateCustomCategory(ctx, store.CustomCategory{ID: "x-backup", Label: "Backup", CreatedAt: t0}))
+	mustNoErr(t, s.CreateCustomCategory(ctx, store.CustomCategory{ID: "x-kameras", Label: "Kameras", CreatedAt: t0.Add(time.Minute)}))
+	wantErr(t, s.CreateCustomCategory(ctx, store.CustomCategory{ID: "x-backup", Label: "Anders", CreatedAt: t0}), store.ErrExists)
+	wantErr(t, s.CreateCustomCategory(ctx, store.CustomCategory{ID: "x-other", Label: "Backup", CreatedAt: t0}), store.ErrExists)
+	cats, err := s.ListCustomCategories(ctx)
+	mustNoErr(t, err)
+	if len(cats) != 2 || cats[0].ID != "x-backup" || cats[1].Label != "Kameras" || !cats[0].CreatedAt.Equal(t0) {
+		t.Fatalf("categories = %+v", cats)
+	}
+
+	id1, err := s.PutCategoryRule(ctx, store.CategoryRule{Kind: store.RuleKindPort, Value: "8123", Category: "media", CreatedBy: "admin", CreatedAt: t0})
+	mustNoErr(t, err)
+	id2, err := s.PutCategoryRule(ctx, store.CategoryRule{Kind: store.RuleKindProduct, Value: "restic", Category: "x-backup", CreatedBy: "admin", CreatedAt: t0})
+	mustNoErr(t, err)
+	// Same kind and value: replaced, same ID.
+	id3, err := s.PutCategoryRule(ctx, store.CategoryRule{Kind: store.RuleKindPort, Value: "8123", Category: "x-kameras", CreatedBy: "bob", CreatedAt: t0.Add(time.Hour)})
+	mustNoErr(t, err)
+	if id3 != id1 || id2 == id1 {
+		t.Errorf("rule ids %d %d %d", id1, id2, id3)
+	}
+	rules, err := s.ListCategoryRules(ctx)
+	mustNoErr(t, err)
+	if len(rules) != 2 || rules[0].ID != id1 || rules[0].Category != "x-kameras" || rules[0].CreatedBy != "bob" || rules[1].Value != "restic" {
+		t.Fatalf("rules = %+v", rules)
+	}
+
+	// Deleting a category deletes its rules.
+	mustNoErr(t, s.DeleteCustomCategory(ctx, "x-backup"))
+	wantErr(t, s.DeleteCustomCategory(ctx, "x-backup"), store.ErrNotFound)
+	rules, _ = s.ListCategoryRules(ctx)
+	if len(rules) != 1 || rules[0].ID != id1 {
+		t.Errorf("rules after category delete = %+v", rules)
+	}
+	mustNoErr(t, s.DeleteCategoryRule(ctx, id1))
+	wantErr(t, s.DeleteCategoryRule(ctx, id1), store.ErrNotFound)
+	if rules, _ := s.ListCategoryRules(ctx); len(rules) != 0 {
+		t.Errorf("rules left: %+v", rules)
+	}
 }

@@ -39,3 +39,42 @@ func TestOf(t *testing.T) {
 		}
 	}
 }
+
+func TestSet(t *testing.T) {
+	s := NewSet([]Custom{{"x-backup", "Backup"}, {"web", "Doppelt"}}, []Rule{
+		{"port", "8123", Media},
+		{"product", "Restic", "x-backup"},
+		{"product", "restic rest-server", Files}, // longer wins
+		{"service", "ssl/mqtt", Network},
+		{"port", "9999", "x-unknown"}, // unknown category: ignored
+		{"port", "abc", Web},
+	})
+	cases := []struct {
+		name, product string
+		port          int
+		want          string
+	}{
+		{"http", "nginx", 8123, Media},                   // port rule before built-in protocol
+		{"http", "Restic REST", 8000, "x-backup"},        // software rule
+		{"http", "Restic rest-server 0.12", 8000, Files}, // longest software rule
+		{"mqtt", "", 1883, Network},                      // protocol rule
+		{"", "", 9999, Other},                            // ignored rule
+		{"ssh", "OpenSSH", 22, Remote},                   // built-in
+		{"", "", 80, Web},                                // built-in port guess
+	}
+	for _, c := range cases {
+		if got := s.Of(c.name, c.product, c.port); got != c.want {
+			t.Errorf("Of(%q, %q, %d) = %q, want %q", c.name, c.product, c.port, got, c.want)
+		}
+	}
+	if s.Label("x-backup") != "Backup" || s.Label("web") != "Web" || s.Label("nope") != "nope" {
+		t.Error("labels")
+	}
+	order := s.Order()
+	if order[len(order)-1] != Other || order[len(order)-2] != "x-backup" || len(order) != len(Order)+1 {
+		t.Errorf("order = %v", order)
+	}
+	if Builtin.Of("http", "", 80) != Web || !IsBuiltin(Media) || IsBuiltin("x-backup") {
+		t.Error("builtin")
+	}
+}
